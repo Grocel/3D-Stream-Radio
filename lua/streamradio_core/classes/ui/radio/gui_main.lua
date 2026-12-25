@@ -12,14 +12,12 @@ function CLASS:Create()
 
 	self.Browser = self:AddPanelByClassname("radio/gui_browser", true)
 	self.Browser:SetName("browser")
-	self.Browser:SetNWName("brw")
 	self.Browser:SetZPos(50)
 	self.Browser:Open()
 	self.Browser:SetSkinIdentifyer("browser")
 
 	self.Player = self:AddPanelByClassname("radio/gui_player", true)
 	self.Player:SetName("player")
-	self.Player:SetNWName("ply")
 	self.Player:SetZPos(100)
 	self.Player:Close()
 	self.Player:SetSkinIdentifyer("player")
@@ -57,7 +55,7 @@ function CLASS:Create()
 			self:CallHook("OnPlayerShown")
 		end
 
-		self:SetNWBool(k, v)
+		self:SetNetworkValue(k, v)
 		self:ApplyNetworkVars()
 		self:InvalidateLayout()
 	end)
@@ -212,11 +210,11 @@ function CLASS:ActivateNetworkedMode()
 	self.Player:ActivateNetworkedMode()
 
 	if SERVER then
-		self:SetNWBool("PlayerOpened", self.State.PlayerOpened)
+		self:SetNetworkValue("PlayerOpened", self.State.PlayerOpened)
 		return
 	end
 
-	self:SetNWVarCallback("PlayerOpened", "Bool", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("PlayerOpened", function(this, nwkey, oldvar, newvar)
 		self.State.PlayerOpened = newvar
 	end)
 end
@@ -224,7 +222,7 @@ end
 function CLASS:ApplyNetworkVarsInternal()
 	BASE.ApplyNetworkVarsInternal(self)
 
-	self.State.PlayerOpened = self:GetNWBool("PlayerOpened", false)
+	self.State.PlayerOpened = self:GetNetworkValue("PlayerOpened", false)
 end
 
 function CLASS:PreDupe()

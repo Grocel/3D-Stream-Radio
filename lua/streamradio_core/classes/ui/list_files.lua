@@ -34,7 +34,7 @@ function CLASS:Create()
 			return
 		end
 
-		self:SetNWString("Path", v)
+		self:SetNetworkValue("Path", v)
 
 		self:BuildList()
 		self:CallHook("OnPathChange")
@@ -129,16 +129,16 @@ end
 function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
 	if SERVER then
-		self:SetNWString("Path", self.Path.Value or "")
+		self:SetNetworkValue("Path", self.Path.Value or "")
 		self:BuildList()
 		return
 	end
 
-	self:SetNWVarCallback("Path", "String", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("Path", function(this, nwkey, oldvar, newvar)
 		self.Path.Value = newvar
 	end)
 
-	self.Path.Value = self:GetNWString("Path", "")
+	self.Path.Value = self:GetNetworkValue("Path", "")
 end
 
 function CLASS:PreDupe()

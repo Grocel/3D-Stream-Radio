@@ -2030,7 +2030,7 @@ function PANEL:SetPath( filepath, filetype, force, nofullclear )
 		local ListenID = StreamRadioLib.Editor.ListenToPath( filepath )
 		StreamRadioLib.Editor.SetCallback( self.Callback, self )
 
-		LIBNet.Start( "Editor_Request_Files" )
+		LIBNet.Start( "EditorRequestFiles" )
 			StreamRadioLib.NetSendFileEditor( filepath, "", filetype or StreamRadioLib.TYPE_FOLDER, ListenID )
 		net.SendToServer( )
 	end

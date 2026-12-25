@@ -76,7 +76,7 @@ function CLASS:ShortText(text, len)
 	local shorter = self.TextData.Shorter
 
 	if self.TextData.ShorterEnd then
-		return string.sub(text, 0, len) .. shorter
+		return string.sub(text, 1, len) .. shorter
 	end
 
 	return shorter .. string.sub(text, -len)

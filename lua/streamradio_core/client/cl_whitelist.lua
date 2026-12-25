@@ -31,7 +31,7 @@ local function callCallbacks(url, ...)
 	end
 end
 
-LIBNet.Receive("whitelist_check_url_result", function()
+LIBNet.Receive("WhitelistCheckUrlResult", function()
 	local url = net.ReadString()
 	local result = net.ReadBool()
 	local blockedByHook = net.ReadBool()
@@ -53,7 +53,7 @@ LIBNet.Receive("whitelist_check_url_result", function()
 	callCallbacks(url, result, blockedByHook)
 end)
 
-LIBNet.Receive("whitelist_clear_cache", function()
+LIBNet.Receive("WhitelistClearCache", function()
 	LIB.InvalidateCache()
 end)
 
@@ -192,7 +192,7 @@ function LIB.IsAllowedAsync(url, context, callback)
 	table.insert(callbacks, callback)
 
 	if not hasSend then
-		LIBNet.Start("whitelist_check_url")
+		LIBNet.Start("WhitelistCheckUrl")
 			net.WriteString(url)
 			net.WriteEntity(ent)
 		net.SendToServer()
@@ -219,7 +219,7 @@ function LIB.QuickWhitelistAdd(url)
 		return
 	end
 
-	LIBNet.Start("whitelist_quick_whitelist")
+	LIBNet.Start("WhitelistQuickWhitelist")
 		net.WriteString(url)
 		net.WriteBool(true)
 	net.SendToServer()
@@ -247,7 +247,7 @@ function LIB.QuickWhitelistRemove(url)
 		return
 	end
 
-	LIBNet.Start("whitelist_quick_whitelist")
+	LIBNet.Start("WhitelistQuickWhitelist")
 		net.WriteString(url)
 		net.WriteBool(false)
 	net.SendToServer()

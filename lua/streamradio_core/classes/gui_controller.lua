@@ -47,7 +47,6 @@ function CLASS:Create()
 		self.Tooltip:SetPos(0, 0)
 		self.Tooltip:SetSize(1, 1)
 		self.Tooltip:SetName("tooltip")
-		self.Tooltip:SetNWName("tip")
 		self.Tooltip:SetSkinIdentifyer("tooltip")
 		self.Tooltip:SetText("")
 		self.Tooltip:SetZPos(1000)
@@ -55,6 +54,7 @@ function CLASS:Create()
 	end
 
 	self._Skin = StreamRadioLib.CreateOBJ("skin_controller")
+	self._Skin:SetName("skin")
 
 	self._Skin.AssignToListenGroup = function()
 		return self:AssignToListenGroup()
@@ -87,7 +87,12 @@ function CLASS:Create()
 	self.Layout.BorderWidth = 10
 
 	self._RT = StreamRadioLib.CreateOBJ("rendertarget")
-	if not IsValid(self._RT) then return end
+
+	if not IsValid(self._RT) then
+		return
+	end
+
+	self._RT:SetName("rendertarget")
 
 	self._RT.AssignToListenGroup = function()
 		return self:AssignToListenGroup()
@@ -616,7 +621,6 @@ function CLASS:SetDebug(allowdebug)
 
 	self._Debug = self:AddPanelByClassname("debug")
 	self._Debug:SetName("debug")
-	self._Debug:SetNWName("debug")
 	self:InvalidateLayout()
 end
 
@@ -697,16 +701,15 @@ function CLASS:SetName(...)
 	BASE.SetName(self, ...)
 
 	local name = self:GetName()
-	local nwname = self:GetName()
 
 	if IsValid(self._Skin) then
-		self._Skin:SetName(name .. "/skin")
-		self._Skin:SetNWName(nwname .. "/sk")
+		self._Skin:SetName("skin")
+		self._Skin.Name = string.format("%s/%s", name, self._Skin:GetName())
 	end
 
 	if IsValid(self._RT) then
-		self._RT:SetName(name .. "/rendertarget")
-		self._RT:SetNWName(nwname .. "/rt")
+		self._RT:SetName("rendertarget")
+		self._RT.Name = string.format("%s/%s", name, self._RT:GetName())
 	end
 end
 

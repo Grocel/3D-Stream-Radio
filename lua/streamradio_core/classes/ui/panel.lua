@@ -9,6 +9,14 @@ local LIBUtil = StreamRadioLib.Util
 
 local emptyTableSafe = LIBUtil.EmptyTableSafe
 
+local IsValid = IsValid
+local pairs = pairs
+local ipairs = ipairs
+local tostring = tostring
+
+local table_IsEmpty = table.IsEmpty
+local table_sort = table.sort
+
 local BASE = CLASS:GetBaseClass()
 
 function CLASS:AssignToListenGroup()
@@ -25,6 +33,17 @@ function CLASS:AssignToListenGroup()
 	local group = tonumber(self:GetGlobalVar("gui_controller_listengroup")) or self:GetID()
 	return group
 end
+
+local function recachePanel(panel)
+	emptyTableSafe(panel._ChildrenPanelsSorted)
+	panel._ChildrenPanelsSortedDirty = true
+
+	panel:DelCacheValue("IsVisible")
+	panel:DelCacheValue("GetClickPanel")
+	panel:DelCacheValue("GetPanelsAtCursor")
+	panel:DelCacheValue("GetTopmostPanelAtCursor")
+end
+
 
 function CLASS:Create()
 	BASE.Create(self)
@@ -50,15 +69,6 @@ function CLASS:Create()
 		panel:InvalidateLayout(false, true)
 	end
 
-	local recache = function(this)
-		emptyTableSafe(this._ChildrenPanelsSorted)
-
-		this:DelCacheValue("IsVisible")
-		this:DelCacheValue("GetClickPanel")
-		this:DelCacheValue("GetPanelsAtCursor")
-		this:DelCacheValue("GetTopmostPanelAtCursor")
-	end
-
 	self.SkinMap = {}
 
 	self.Layout = self:CreateListener({
@@ -79,12 +89,12 @@ function CLASS:Create()
 		end
 
 		if k == "ZIndex" or k == "Visible" then
-			recache(self)
+			recachePanel(self)
 
 			local parent = self:GetParent()
 			if not IsValid(parent) then return end
 
-			recache(parent)
+			recachePanel(parent)
 			parent:ForEachChild(updateothers)
 		end
 
@@ -108,6 +118,7 @@ function CLASS:Create()
 
 	self._ChildrenPanels = {}
 	self._ChildrenPanelsSorted = {}
+	self._ChildrenPanelsSortedDirty = false
 
 	self.Parent = nil
 	self.SuperParent = self
@@ -154,6 +165,7 @@ function CLASS:Remove(childmode)
 
 	emptyTableSafe(self._ChildrenPanels)
 	emptyTableSafe(self._ChildrenPanelsSorted)
+	self._ChildrenPanelsSortedDirty = true
 
 	if childmode then
 		BASE.Remove(self)
@@ -221,7 +233,10 @@ function CLASS:PerformLayout(nochildren)
 	self:DelCacheValue("GetPanelsAtCursor")
 	self:DelCacheValue("GetTopmostPanelAtCursor")
 
-	self:ForEachChild(PerformLayoutFunc)
+	if not nochildren then
+		self:ForEachChild(PerformLayoutFunc)
+	end
+
 	self:CursorChangedInternal(true)
 	self:PerformRerender(true)
 
@@ -304,26 +319,39 @@ function CLASS:StopListenRecursive()
 	self:StopListen()
 end
 
-function CLASS:_SortPanels()
+local function PanelsSorter(a, b)
+	local a_strong_composition = a.strong_composition
+	local b_strong_composition = b.strong_composition
+
+	if a_strong_composition ~= b_strong_composition then
+		return a_strong_composition < b_strong_composition
+	end
+
+	local a_zpos = a.zpos
+	local b_zpos = b.zpos
+
+	if a_zpos ~= b_zpos then
+		return a_zpos > b_zpos
+	end
+
+	return a.id > b.id
+end
+
+function CLASS:_SortChildrenPanels()
 	if not self.Valid then
 		return
 	end
 
+	self._ChildrenPanelsSortedDirty = false
+
 	local childrenPanels = self._ChildrenPanels
 	local childrenPanelsSorted = self._ChildrenPanelsSorted
 
-	if not childrenPanels or table.IsEmpty(childrenPanels) then
-		-- we don't have child panels
-
-		if not childrenPanelsSorted or #childrenPanelsSorted <= 0 then
-			-- we already "sorted" the empty table
-			return
-		end
-
-		-- we "sort" the empty table
-
+	if table_IsEmpty(childrenPanels) then
+		-- clear childrenPanelsSorted 
 		emptyTableSafe(childrenPanelsSorted)
 
+		-- call change event
 		local superparent = self:GetSuperParent()
 		if IsValid(superparent) then
 			superparent:QueueCall("OnPanelElementLoaded")
@@ -332,45 +360,33 @@ function CLASS:_SortPanels()
 		return
 	end
 
-	if childrenPanelsSorted and #childrenPanelsSorted > 0 then
-		-- we have child panels and we sorted them already
-		return
-	end
+	-- build sorter helper table
+	local sortTmp = {}
 
-	-- we have child panels, but we didn't sorted them yet
-
-	local tmp = {}
 	for _, panel in pairs(childrenPanels) do
 		if not IsValid(panel) then continue end
 		if panel == self then continue end
 		if panel:GetParent() ~= self then continue end
 
-		table.insert(tmp, panel)
+		sortTmp[#sortTmp + 1] = {
+			strong_composition = panel._strong_composition and 1 or -1,
+			zpos = panel:GetZPos(),
+			id = panel:GetID(),
+			panel = panel
+		}
 	end
 
-	table.sort(tmp, function(a, b)
-		local a_strong_composition = a._strong_composition and 1 or -1
-		local b_strong_composition = b._strong_composition and 1 or -1
+	-- sort the helper table
+	table_sort(sortTmp, PanelsSorter)
 
-		if a_strong_composition ~= b_strong_composition then
-			return a_strong_composition < b_strong_composition
-		end
-
-		local a_zindex = a:GetZPos()
-		local b_zindex = b:GetZPos()
-
-		if a_zindex ~= b_zindex then
-			return a_zindex > b_zindex
-		end
-
-		return a:GetID() > b:GetID()
-	end)
-
+	-- rebuild childrenPanelsSorted from sorted results
 	emptyTableSafe(childrenPanelsSorted)
-	for _, panel in pairs(tmp) do
-		table.insert(childrenPanelsSorted, panel)
+
+	for i, item in ipairs(sortTmp) do
+		childrenPanelsSorted[i] = item.panel
 	end
 
+	-- call change event
 	local superparent = self:GetSuperParent()
 	if IsValid(superparent) then
 		superparent:QueueCall("OnPanelElementLoaded")
@@ -382,10 +398,15 @@ function CLASS:AddPanel(panel, strong_composition)
 	if panel == self then return end
 
 	local id = tostring(panel)
-	if IsValid(self._ChildrenPanels[id]) then return self._ChildrenPanels[id] end
+
+	if IsValid(self._ChildrenPanels[id]) then
+		return self._ChildrenPanels[id]
+	end
 
 	self._ChildrenPanels[id] = panel
+
 	emptyTableSafe(self._ChildrenPanelsSorted)
+	self._ChildrenPanelsSortedDirty = true
 
 	panel:SetParent(self)
 	panel:ApplyHierarchy()
@@ -410,13 +431,18 @@ function CLASS:RemovePanel(panel)
 	if panel == self then return end
 
 	local id = tostring(panel)
-	if not self._ChildrenPanels[id] then return panel end
+
+	if not self._ChildrenPanels[id] then
+		return panel
+	end
 
 	panel:SetParent(nil)
 	panel:ApplyHierarchy()
 
 	self._ChildrenPanels[id] = nil
+
 	emptyTableSafe(self._ChildrenPanelsSorted)
+	self._ChildrenPanelsSortedDirty = true
 
 	if panel._strong_composition then
 		panel:Remove()
@@ -436,6 +462,7 @@ function CLASS:Clear()
 
 	emptyTableSafe(self._ChildrenPanels)
 	emptyTableSafe(self._ChildrenPanelsSorted)
+	self._ChildrenPanelsSortedDirty = true
 
 	self:InvalidateLayout(true)
 end
@@ -449,6 +476,8 @@ function CLASS:ClearInvisible()
 	end)
 
 	emptyTableSafe(self._ChildrenPanelsSorted)
+	self._ChildrenPanelsSortedDirty = true
+
 	self:InvalidateLayout(true)
 end
 
@@ -478,7 +507,10 @@ function CLASS:ForEachParent(func)
 end
 
 function CLASS:ForEachChild(func, reverse)
-	self:_SortPanels()
+	if self._ChildrenPanelsSortedDirty then
+		self:_SortChildrenPanels()
+	end
+
 	local children = self._ChildrenPanelsSorted
 
 	func = self:GetFunction(func)
@@ -527,7 +559,7 @@ function CLASS:ForEachChild(func, reverse)
 
 	if invalid then
 		emptyTableSafe(self._ChildrenPanelsSorted)
-		self:_SortPanels()
+		self._ChildrenPanelsSortedDirty = true
 	end
 
 	return nil
@@ -1161,14 +1193,7 @@ function CLASS:GetMargin()
 end
 
 function CLASS:HasChildren()
-	self:_SortPanels()
-
-	local childrenPanelsSorted = self._ChildrenPanelsSorted
-	if not childrenPanelsSorted then
-		return false
-	end
-
-	if #childrenPanelsSorted <= 0 then
+	if table_IsEmpty(self._ChildrenPanels) then
 		return false
 	end
 
@@ -1308,7 +1333,6 @@ end
 function CLASS:ApplyHierarchy()
 	self:CalcSuperParent()
 	self:CalcName()
-	self:CalcNWName()
 	self:CalcSkinIdentifyer()
 end
 
@@ -1387,6 +1411,8 @@ function CLASS:SetName(name)
 		parent._panelmap.names[oldname] = nil
 		parent._panelmap.names[name] = self
 	end
+
+	self:ApplyNetworkedMode()
 end
 
 function CLASS:GetNameWithoutHierarchy()
@@ -1395,25 +1421,6 @@ end
 
 function CLASS:GetName()
 	return self.HierarchyName or ""
-end
-
-function CLASS:SetNWName(nwname)
-	self:ApplyHierarchy()
-
-	nwname = tostring(nwname or "")
-	nwname = string.gsub(nwname, "[%/%\\%s]", "_")
-
-	self.NWName = nwname
-	self:CalcNWName()
-
-	local parent = self:GetParent()
-	if IsValid(parent) then
-		parent._panelmap = parent._panelmap or {}
-		parent._panelmap.nwnames = parent._panelmap.nwnames or {}
-		parent._panelmap.nwnames[nwname] = self
-	end
-
-	self:ApplyNetworkedMode()
 end
 
 function CLASS:GetNWNameWithoutHierarchy()
@@ -1459,14 +1466,6 @@ function CLASS:CalcName()
 
 	self.HierarchyName = name
 	return self.HierarchyName
-end
-
-function CLASS:CalcNWName()
-	local hierarchy = self:CalcHierarchy("GetNWNameWithoutHierarchy")
-	local name = table.concat(hierarchy, "/")
-
-	self.HierarchyNWName = name
-	return self.HierarchyNWName
 end
 
 function CLASS:CalcSkinIdentifyer()

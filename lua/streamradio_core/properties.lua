@@ -31,7 +31,9 @@ local g_mode_volume_down = 3
 local g_seektime = 10
 
 if SERVER then
-	LIBNet.Receive("properties", function(len, client)
+	LIBNet.AddNetworkString("Properties")
+
+	LIBNet.Receive("Properties", function(len, client)
 		if not IsValid(client) then return end
 
 		local name = net.ReadString()
@@ -108,7 +110,7 @@ end
 
 local g_meta = {
 	MsgStart = function(self)
-		LIBNet.Start("properties")
+		LIBNet.Start("Properties")
 		net.WriteString(self.InternalName)
 	end,
 

@@ -141,8 +141,6 @@ function ENT:Initialize()
 	BaseClass.Initialize(self)
 
 	self.streamswitchsound = true
-	self.slavesradios = {}
-	self.old = {}
 
 	local stream = self.StreamObj
 	if IsValid(stream) then
@@ -181,6 +179,11 @@ function ENT:Initialize()
 			end
 		end)
 	end
+
+	self:RequestDeployConnectedRadios()
+
+	self:HandleMasterRadioChange()
+	self:HandleSuperMasterRadioChange()
 
 	self:MarkForUpdatePlaybackLoopMode()
 end
@@ -589,90 +592,91 @@ end
 function ENT:InternalSlowThink()
 	BaseClass.InternalSlowThink(self)
 
+	self:MasterRadioThink()
 	self:PlaybackLoopModeThink()
 	self:PanelThink()
 
 	return true
 end
 
-function ENT:OnMasterradioChange(masterradio, oldmasterradio)
+function ENT:OnSuperMasterRadioChange(oldMaster, newMaster)
 	local eventname = tostring(self) .. "_master_sync"
 	local timername = eventname .. "_errorretry"
 
-	local this_st = self.StreamObj
+	local streamObj = self.StreamObj
 
-	this_st:RemoveEvent("OnError", eventname)
-	this_st:RemoveEvent("OnConnect", eventname)
-	this_st:TimerRemove(timername)
+	streamObj:RemoveEvent("OnError", eventname)
+	streamObj:RemoveEvent("OnConnect", eventname)
+	streamObj:TimerRemove(timername)
 
-	if IsValid(oldmasterradio) then
-		if IsValid(oldmasterradio.StreamObj) then
-			oldmasterradio.StreamObj:RemoveEvent("OnConnect", eventname)
+	if IsValid(oldMaster) then
+		if IsValid(oldMaster.StreamObj) then
+			oldMaster.StreamObj:RemoveEvent("OnConnect", eventname)
 		end
 	end
 
-	if IsValid(masterradio) then
-		local master_st = masterradio.StreamObj
+	if IsValid(newMaster) then
+		local newMasterStreamObj = newMaster.StreamObj
 
-		master_st:RemoveEvent("OnConnect", eventname)
-		master_st:SetEvent("OnConnect", eventname, function()
+		newMasterStreamObj:RemoveEvent("OnConnect", eventname)
+		newMasterStreamObj:SetEvent("OnConnect", eventname, function()
 			if not IsValid(self) then
-				master_st:RemoveEvent("OnConnect", eventname)
+				newMasterStreamObj:RemoveEvent("OnConnect", eventname)
 				return
 			end
 
-			if not IsValid(masterradio) then
-				master_st:RemoveEvent("OnConnect", eventname)
+			if not IsValid(newMaster) then
+				newMasterStreamObj:RemoveEvent("OnConnect", eventname)
 				return
 			end
 
-			if this_st:IsRunning() and this_st:GetError() == 0 then
+			if streamObj:IsRunning() and streamObj:GetError() == 0 then
 				return
 			end
 
-			this_st:TimerRemove(timername)
-			this_st:Reconnect()
+			streamObj:TimerRemove(timername)
+			streamObj:Reconnect()
 		end)
 
-		this_st:SetEvent("OnError", eventname, function()
-			this_st:TimerRemove(timername)
+		streamObj:SetEvent("OnError", eventname, function()
+			streamObj:TimerRemove(timername)
 
 			if not IsValid(self) then
-				this_st:RemoveEvent("OnError", eventname)
+				streamObj:RemoveEvent("OnError", eventname)
 				return
 			end
 
-			if not IsValid(masterradio) then
-				this_st:RemoveEvent("OnError", eventname)
+			if not IsValid(newMaster) then
+				streamObj:RemoveEvent("OnError", eventname)
 				return
 			end
 
-			if not IsValid(master_st) then
-				this_st:RemoveEvent("OnError", eventname)
+			if not IsValid(newMasterStreamObj) then
+				streamObj:RemoveEvent("OnError", eventname)
 				return
 			end
 
-			this_st:TimerOnce(eventname .. "_errorretry", 10, function()
+			streamObj:TimerOnce(eventname .. "_errorretry", 10, function()
 				if not IsValid(self) then
-					this_st:RemoveEvent("OnError", eventname)
+					streamObj:RemoveEvent("OnError", eventname)
 					return
 				end
 
-				if not IsValid(masterradio) then
-					this_st:RemoveEvent("OnError", eventname)
+				if not IsValid(newMaster) then
+					streamObj:RemoveEvent("OnError", eventname)
 					return
 				end
 
-				if not IsValid(master_st) then
-					this_st:RemoveEvent("OnError", eventname)
+				if not IsValid(newMasterStreamObj) then
+					streamObj:RemoveEvent("OnError", eventname)
 					return
 				end
 
-				if this_st:IsRunning() and this_st:GetError() == 0 then
+				if streamObj:IsRunning() and streamObj:GetError() == 0 then
 					return
 				end
 
-				this_st:Reconnect()
+				streamObj:Reconnect()
 			end)
 		end)
 	end

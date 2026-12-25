@@ -264,6 +264,35 @@ function LIB.UnescapeSlashes(str)
 	return str
 end
 
+local function TruncateUTF8Bytes(str, maxBytes)
+	str = utf8.force(str)
+
+	if #str <= maxBytes then
+		return str
+	end
+
+	local cutPos = utf8.offset(str, 0, maxBytes + 1)
+	if not cutPos then
+		return string.sub(str, 1, maxBytes)
+	end
+
+	return string.sub(str, 1, cutPos - 1)
+end
+
+function LIB.TruncateStreamParameter(urlOrName)
+	urlOrName = tostring(urlOrName or "")
+
+	-- Prevent any shenanigans with null byte, escape sequences or newlines.
+	urlOrName = string.gsub(urlOrName, "[%z\xFE\n\r\t\b\v]", "")
+
+	-- Make sure it is always shorter than 500 bytes, which should be plenty in practice.
+	urlOrName = string.Trim(urlOrName)
+	urlOrName = TruncateUTF8Bytes(urlOrName, 500)
+	urlOrName = string.Trim(urlOrName)
+
+	return urlOrName
+end
+
 local g_newLinesReverseReplacemap = {
 	["\\r\\n"] = "\r\n",
 	["\\r"] = "\r",
@@ -275,20 +304,24 @@ function LIB.UnescapeNewlines(str)
 	return str
 end
 
-local g_lazyStringMeta = {
-	ToString = function(self)
-		local callback = self.callback
+local g_lazyStringMeta = nil
 
-		if not isfunction(callback) then
-			return ""
-		end
+do
+	g_lazyStringMeta = {
+		ToString = function(self)
+			local callback = self.callback
 
-		return callback(self, self.data)
-	end,
-}
+			if not isfunction(callback) then
+				return ""
+			end
 
-g_lazyStringMeta.__index = g_lazyStringMeta
-g_lazyStringMeta.__tostring = g_lazyStringMeta.ToString
+			return callback(self, self.data)
+		end,
+	}
+
+	g_lazyStringMeta.__index = g_lazyStringMeta
+	g_lazyStringMeta.__tostring = g_lazyStringMeta.ToString
+end
 
 function LIB.CreateLazyString(callback, data)
 	local lazyString = {}
@@ -300,6 +333,146 @@ function LIB.CreateLazyString(callback, data)
 	setmetatable(lazyString, g_lazyStringMeta)
 
 	return lazyString
+end
+
+local g_binaryPackerMeta = nil
+
+do
+	local ESC = "\xFE"
+	local ESC_ZERO = "\xFE\x01"
+	local ESC_SELF = "\xFE\x02"
+
+	local escapeMap = {
+		["\x00"] = ESC_ZERO,
+		[ESC] = ESC_SELF
+	}
+
+	local unescapeMap = {
+		[ESC_ZERO] = "\x00",
+		[ESC_SELF] = ESC
+	}
+
+	local function escapeNulls(data)
+		return data:gsub("[%z\xFE]", escapeMap)
+	end
+
+	local function unescapeNulls(data)
+		if data:sub(-1) == ESC then
+			error("corrupt data: trailing escape byte")
+		end
+
+		return data:gsub("\xFE.", unescapeMap)
+	end
+
+	local function toBytes(headerSize, n)
+		local parts = {}
+
+		for i = 1, headerSize do
+			parts[i] = string.char(bit.band(n, 0xFF))
+			n = bit.rshift(n, 8)
+		end
+
+		return table.concat(parts)
+	end
+
+	local function fromBytes(headerSize, data, pos)
+		local n = 0
+
+		for i = headerSize - 1, 0, -1 do
+			n = bit.bor(bit.lshift(n, 8), string.byte(data, pos + i))
+		end
+
+		return n
+	end
+
+	g_binaryPackerMeta = {
+		Concat = function(self, array)
+			local data = {}
+			local maxLength = self.maxLength
+			local headerSize = self.headerSize
+
+			for i, str in ipairs(array) do
+				local len = #str
+
+				if len > maxLength then
+					error("string too long for header size " .. maxLength .. " (index " .. i .. ")")
+				end
+
+				data[#data + 1] = toBytes(headerSize, len)
+				data[#data + 1] = str
+			end
+
+			local result = table.concat(data)
+
+			if self.escapeZeros then
+				result = escapeNulls(result)
+			end
+
+			return result
+		end,
+
+		Separate = function(self, data)
+			if self.escapeZeros then
+				data = unescapeNulls(data)
+			end
+
+			local array = {}
+			local pos = 1
+			local dataLen = #data
+			local headerSize = self.headerSize
+
+			while pos <= dataLen do
+				if pos + headerSize - 1 > dataLen then
+					error("corrupt data: truncated header at offset " .. (pos - 1))
+				end
+
+				local len = fromBytes(headerSize, data, pos)
+				pos = pos + headerSize
+
+				if pos + len - 1 > dataLen then
+					error("corrupt data: truncated string at offset " .. (pos - 1))
+				end
+
+				array[#array + 1] = data:sub(pos, pos + len - 1)
+				pos = pos + len
+			end
+
+			return array
+		end,
+	}
+
+	g_binaryPackerMeta.__index = g_binaryPackerMeta
+end
+
+local g_binaryPackers = {}
+
+function LIB.GetBinaryPacker(headerSize, escapeZeros)
+	headerSize = headerSize or 2
+
+	if escapeZeros == nil then
+		escapeZeros = true
+	end
+
+	if headerSize < 1 or headerSize > 4 then
+		error("headerSize must be an integer between 1 and 4")
+	end
+
+	local cacheKey = headerSize .. (escapeZeros and "_esc" or "")
+
+	if g_binaryPackers[cacheKey] then
+		return g_binaryPackers[cacheKey]
+	end
+
+	local binaryPacker = {
+		headerSize = headerSize,
+		maxLength = bit.lshift(1, headerSize * 8) - 1,
+		escapeZeros = escapeZeros
+	}
+
+	setmetatable(binaryPacker, g_binaryPackerMeta)
+
+	g_binaryPackers[cacheKey] = binaryPacker
+	return binaryPacker
 end
 
 return true

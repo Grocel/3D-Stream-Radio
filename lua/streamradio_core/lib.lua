@@ -5,7 +5,6 @@ local LocalPlayer = LocalPlayer
 local util = util
 local string = string
 local math = math
-local hook = hook
 local SERVER = SERVER
 local CLIENT = CLIENT
 
@@ -700,6 +699,7 @@ end
 StreamRadioLib.SpawnedRadios = {}
 
 local g_nextFastThink = 0
+local g_nextGroupOrderThink = 0
 local g_radioCount = 0
 local g_streamingRadioCount = 0
 
@@ -710,20 +710,20 @@ StreamRadioLib.Hook.Add("Think", "RadioCounter", function()
 	local radioCount = 0
 	local streamingRadioCount = 0
 
-	for index, ent in pairs(spawnedRadios) do
-		if not IsValid(ent) then
+	for index, radio in pairs(spawnedRadios) do
+		if not IsValid(radio) then
 			spawnedRadios[index] = nil
 			continue
 		end
 
-		if not ent.__IsRadio then
+		if not radio.__IsRadio then
 			spawnedRadios[index] = nil
 			continue
 		end
 
 		radioCount = radioCount + 1
 
-		if ent.IsStreaming and ent:IsStreaming() then
+		if radio.IsStreaming and radio:IsStreaming() then
 			streamingRadioCount = streamingRadioCount + 1
 		end
 	end
@@ -748,26 +748,71 @@ StreamRadioLib.Hook.Add("Think", "EntityFastThink", function()
 		return
 	end
 
-	for index, ent in pairs(radios) do
-		if not IsValid(ent) then
+	for index, radio in pairs(radios) do
+		if not IsValid(radio) then
 			continue
 		end
 
-		if ent.FastThink then
+		if radio.FastThink then
 			-- Think with a faster rate that doesn't interfere with model animations
-			ent:FastThink()
+			radio:FastThink()
 		end
 
-		if ent:IsDormant() then
+		if radio:IsDormant() then
 			continue
 		end
 
-		if not ent.NonDormantThink then
+		if not radio.NonDormantThink then
 			continue
 		end
 
 		-- Called when the radio is not Dormant
-		ent:NonDormantThink()
+		radio:NonDormantThink()
+	end
+end)
+
+StreamRadioLib.Hook.Add("Think", "OrderMasterRadioGroup", function()
+	local now = RealTime()
+	if g_nextGroupOrderThink > now then return end
+
+	g_nextGroupOrderThink = now + 0.5
+
+	local radios = StreamRadioLib.SpawnedRadios
+	if not radios then
+		return
+	end
+
+	if SERVER then
+		for index, radio in pairs(radios) do
+			if not IsValid(radio) then
+				continue
+			end
+
+			if radio._DeploySuperMasterRadio then
+				radio:DeploySuperMasterRadio()
+			end
+		end
+	end
+
+	local groups = {}
+
+	for index, radio in pairs(radios) do
+		if not IsValid(radio) then
+			continue
+		end
+
+		if radio._DeployConnectedRadios then
+			local master = radio:GetSuperMasterRadio() or radio
+
+			local group = groups[master] or {}
+			groups[master] = group
+
+			group[radio] = radio
+		end
+	end
+
+	for master, group in pairs(groups) do
+		master:SetConnectedRadios(group)
 	end
 end)
 
@@ -796,7 +841,6 @@ function StreamRadioLib.RegisterRadio(ent)
 		return
 	end
 
-	StreamRadioLib.Network.SetupEntityTable(ent)
 	StreamRadioLib.SpawnedRadios[ent:GetCreationID()] = ent
 end
 

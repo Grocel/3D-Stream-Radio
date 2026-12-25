@@ -1,12 +1,12 @@
 -- neturl.lua - a robust url parser and builder
 -- https://github.com/golgote/neturl
 --
--- Bertrand Mansion, 2011-2021; License MIT
+-- Bertrand Mansion, 2011-2024; License MIT
 -- @module net.url
 -- @alias	M
 
 local M = {}
-M.version = "1.1.0"
+M.version = "1.3"
 
 --- url options
 -- - `separator` is set to `&` by default but could be anything like `&amp;amp;` or `;`
@@ -14,9 +14,9 @@ M.version = "1.1.0"
 -- - `legal_in_path` is a table of characters that will not be url encoded in path components
 -- - `legal_in_query` is a table of characters that will not be url encoded in query values. Query parameters only support a small set of legal characters (-_.).
 -- - `query_plus_is_space` is true by default, so a plus sign in a query value will be converted to %20 (space), not %2B (plus)
--- @todo Add option to limit the size of the argument table
--- @todo Add option to limit the depth of the argument table
--- @todo Add option to process dots in parameter names, ie. `param.filter=1`
+-- - `max_parameters` is 1000 by default. Query parameters after this number are ignored. Set to nil for no limit.
+-- - `max_depth` is 64 by default. Query parameters nested deeper than this number of levels, like `a[b][c]` (depth 2), are ignored. Set to nil for no limit.
+-- - `query_nesting` is "brackets" by default, for nested parameter names like `a[b][c]`. Set to "dots" for `a.b.c`, or false to keep parameter names as they are.
 M.options = {
 	separator = '&',
 	cumulative_parameters = false,
@@ -33,7 +33,10 @@ M.options = {
 		["'"] = true, [";"] = true, ["("] = true, [")"] = true,
 		["@"] = true, ["$"] = true,
 	},
-	query_plus_is_space = true
+	query_plus_is_space = true,
+	max_parameters = 1000,
+	max_depth = 64,
+	query_nesting = "brackets"
 }
 
 --- list of known and common scheme ports
@@ -168,8 +171,8 @@ function M.buildQuery(tab, sep, key)
 		keys[#keys+1] = k
 	end
 	table.sort(keys, function (a, b)
-  		local function padnum(n, rest) return ("%03d"..rest):format(tonumber(n)) end
-  		return tostring(a):gsub("(%d+)(%.)",padnum) < tostring(b):gsub("(%d+)(%.)",padnum)
+		local function padnum(n, rest) return ("%03d"..rest):format(tonumber(n)) end
+		return tostring(a):gsub("(%d+)(%.)",padnum) < tostring(b):gsub("(%d+)(%.)",padnum)
 	end)
 	for _,name in ipairs(keys) do
 		local value = tab[name]
@@ -177,6 +180,8 @@ function M.buildQuery(tab, sep, key)
 		if key then
 			if M.options.cumulative_parameters and string.find(name, '^%d+$') then
 				name = tostring(key)
+			elseif M.options.query_nesting == "dots" then
+				name = tostring(key) .. '.' .. name
 			else
 				name = string.format('%s[%s]', tostring(key), tostring(name))
 			end
@@ -195,66 +200,92 @@ function M.buildQuery(tab, sep, key)
 	return table.concat(query, sep)
 end
 
+local function nestedKey(v)
+	if string.find(v, "^-?%d+$") then
+		return tonumber(v)
+	end
+	return v
+end
+
 --- Parses the querystring to a table
 -- This function can parse multidimensional pairs and is mostly compatible
--- with PHP usage of brackets in key names like ?param[key]=value
+-- with PHP usage of brackets in key names like ?param[key]=value,
+-- or with dots like ?param.key=value if `query_nesting` is "dots"
 -- @param str The querystring to parse
 -- @param sep The separator between key/value pairs, defaults to `&`
--- @todo limit the max number of parameters with M.options.max_parameters
 -- @return a table representing the query key/value pairs
 function M.parseQuery(str, sep)
 	if not sep then
 		sep = M.options.separator or '&'
 	end
+	local max_parameters = M.options.max_parameters
+	local max_depth = M.options.max_depth
+	local nesting = M.options.query_nesting
 
 	local values = {}
-	for key,val in str:gmatch(string.format('([^%q=]+)(=*[^%q=]*)', sep, sep)) do
+	local count = 0
+	for key,val in str:gmatch(string.format('([^%s=]+)(=*[^%s]*)', sep, sep)) do
+		count = count + 1
+		if max_parameters and count > max_parameters then
+			break
+		end
 		local key = decodeValue(key)
 		local keys = {}
-		key = key:gsub('%[([^%]]*)%]', function(v)
-				-- extract keys between balanced brackets
-				if string.find(v, "^-?%d+$") then
-					v = tonumber(v)
-				else
-					v = decodeValue(v)
+		if nesting == "dots" then
+			local name, rest = key:match('^([^%.]*)%.(.*)$')
+			if name then
+				key = name
+				for v in (rest .. '.'):gmatch('([^%.]*)%.') do
+					table.insert(keys, nestedKey(v))
 				end
-				table.insert(keys, v)
-				return "="
-		end)
-		key = key:gsub('=+.*$', "")
+			end
+		elseif nesting ~= false then
+			key = key:gsub('%[([^%]]*)%]', function(v)
+					-- extract keys between balanced brackets
+					if string.find(v, "^-?%d+$") then
+						v = tonumber(v)
+					else
+						v = decodeValue(v)
+					end
+					table.insert(keys, v)
+					return "="
+			end)
+			key = key:gsub('=+.*$', "")
+		end
 		key = key:gsub('%s', "_") -- remove spaces in parameter name
 		val = val:gsub('^=+', "")
 
-		if not values[key] then
-			values[key] = {}
-		end
-		if #keys > 0 and type(values[key]) ~= 'table' then
-			values[key] = {}
-		elseif #keys == 0 and type(values[key]) == 'table' then
-			values[key] = decodeValue(val)
-		elseif M.options.cumulative_parameters
-			and type(values[key]) == 'string' then
-			values[key] = { values[key] }
-			table.insert(values[key], decodeValue(val))
-		end
+		if not max_depth or #keys <= max_depth then
+			if not values[key] then
+				values[key] = {}
+			end
+			if #keys > 0 and type(values[key]) ~= 'table' then
+				values[key] = {}
+			elseif #keys == 0 and type(values[key]) == 'table' then
+				values[key] = decodeValue(val)
+			elseif M.options.cumulative_parameters
+				and type(values[key]) == 'string' then
+				values[key] = { values[key] }
+				table.insert(values[key], decodeValue(val))
+			end
 
-		local t = values[key]
-		for i,k in ipairs(keys) do
-			if type(t) ~= 'table' then
-				t = {}
+			local t = values[key]
+			for i,k in ipairs(keys) do
+				if type(t) ~= 'table' then
+					t = {}
+				end
+				if k == "" then
+					k = #t+1
+				end
+				if not t[k] then
+					t[k] = {}
+				end
+				if i == #keys then
+					t[k] = decodeValue(val)
+				end
+				t = t[k]
 			end
-			if k == "" then
-				k = #t+1
-			end
-			if not t[k] then
-				t[k] = {}
-			end
-			if i == #keys then
-				t[k] = val
-			end
-			t = t[k]
 		end
-
 	end
 	setmetatable(values, { __tostring = M.buildQuery })
 	return values
@@ -341,7 +372,8 @@ function M:setAuthority(authority)
 				self.password = v
 				return ''
 		end)
-		if string.find(userinfo, "^[%w%+%.]+$") then
+		-- RFC 3986 userinfo: unreserved / pct-encoded / sub-delims
+		if string.find(userinfo, "^[%w%-%._~!%$&'%(%)%*%+,;=%%]+$") then
 			self.user = userinfo
 		else
 			-- incorrect userinfo
@@ -442,6 +474,14 @@ function M.removeDotSegments(path)
 	return ret
 end
 
+local function copy(t)
+	local c = {}
+	for k, v in pairs(t) do
+		c[k] = type(v) == 'table' and copy(v) or v
+	end
+	return setmetatable(c, getmetatable(t))
+end
+
 local function reducePath(base_path, relative_path)
 	if string.sub(relative_path, 1, 1) == "/" then
 		return '/' .. string.gsub(relative_path, '^[%./]+', '')
@@ -483,6 +523,8 @@ function M:resolve(other)
 	end
 	if type(other) == "string" then
 		other = M.parse(other)
+	else
+		other = copy(other)
 	end
 	if other.scheme then
 		return other
@@ -494,7 +536,7 @@ function M:resolve(other)
 				other.path = self.path
 				local query = other.query
 				if not query or not next(query) then
-					other.query = self.query
+					other.query = copy(self.query)
 				end
 			else
 				other.path = reducePath(self.path, other.path)

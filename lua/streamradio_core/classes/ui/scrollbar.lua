@@ -12,43 +12,74 @@ local g_mat_down = StreamRadioLib.GetPNGIcon("scroll_down", true)
 local g_mat_left = StreamRadioLib.GetPNGIcon("scroll_left", true)
 local g_mat_right = StreamRadioLib.GetPNGIcon("scroll_right", true)
 
+local g_scroll_bits = 15
+local g_scroll_max = bit.lshift(1, g_scroll_bits) - 1
+local g_scroll_max_offset = g_scroll_bits
+local g_scroll_ishorizontal_offset = g_scroll_bits * 2
+
 function CLASS:Create()
 	BASE.Create(self)
 
-	self.Layout.IsHorizontal = true
+	local posBits = 0
+	local maxBits = 0
+	local ishorizontalBits = 0
 
 	self.Scroll = self:CreateListener({
 		Pos = 0,
 		Max = 0,
+		IsHorizontal = true,
+		NWInt = 0,
 	}, function(this, k, v)
 		self:InvalidateLayout()
 
-		if k == "Max" then
-			if v < 0 then
-				v = 0
-				self.Scroll.Max = v
-				return
-			end
-
-			self:SetNWInt("ScrollMax", v)
-			self:CallHook("OnScroll", self:GetScroll())
-		end
-
 		if k == "Pos" then
-			if v < 0 then
-				v = 0
+			v = math.Clamp(v, 0, g_scroll_max)
+
+			if self.Scroll.Pos ~= v then
 				self.Scroll.Pos = v
 				return
 			end
 
-			self:SetNWInt("ScrollPos", v)
+			posBits = math.floor(v)
+			posBits = bit.band(posBits, g_scroll_max)
+
+			self.Scroll.NWInt = bit.bor(posBits, maxBits, ishorizontalBits)
+
 			self:CallHook("OnScroll", v)
+		end
+
+		if k == "Max" then
+			v = math.Clamp(v, 0, g_scroll_max)
+
+			if self.Scroll.Max ~= v then
+				self.Scroll.Max = v
+				return
+			end
+
+			maxBits = math.floor(v)
+			maxBits = bit.band(maxBits, g_scroll_max)
+			maxBits = bit.lshift(maxBits, g_scroll_max_offset)
+
+			self.Scroll.NWInt = bit.bor(posBits, maxBits, ishorizontalBits)
+
+			self:CallHook("OnScroll", self:GetScroll())
+		end
+
+		if k == "IsHorizontal" then
+			ishorizontalBits = v and 1 or 0
+			ishorizontalBits = bit.band(ishorizontalBits, 0x1)
+			ishorizontalBits = bit.lshift(ishorizontalBits, g_scroll_ishorizontal_offset)
+
+			self.Scroll.NWInt = bit.bor(posBits, maxBits, ishorizontalBits)
+		end
+
+		if k == "NWInt" then
+			self:SetNetworkValue("Scroll", v)
 		end
 	end)
 
 	self.BarButton = self:AddPanelByClassname("button", true)
 	self.BarButton:SetName("bar")
-	self.BarButton:SetNWName("bar")
 	self.BarButton:SetSkinIdentifyer("bar")
 	self:_TreatIconAsText(self.BarButton)
 
@@ -70,7 +101,6 @@ function CLASS:Create()
 
 	self.LeftUpButton = self:AddPanelByClassname("button", true)
 	self.LeftUpButton:SetName("left-up")
-	self.LeftUpButton:SetNWName("lup")
 	self.LeftUpButton:SetSkinIdentifyer("button")
 	self:_TreatIconAsText(self.LeftUpButton)
 
@@ -81,7 +111,6 @@ function CLASS:Create()
 
 	self.RightDownButton = self:AddPanelByClassname("button", true)
 	self.RightDownButton:SetName("right-down")
-	self.RightDownButton:SetNWName("rdn")
 	self.RightDownButton:SetSkinIdentifyer("button")
 	self:_TreatIconAsText(self.RightDownButton)
 
@@ -118,7 +147,7 @@ function CLASS:_TreatIconAsText(button)
 	button.SkinMap["color_icon_disabled"] = nil
 
 	button:SetText("")
-	button.SetText = (function() end)
+	button.SetText = function() end
 end
 
 
@@ -318,7 +347,6 @@ function CLASS:Think()
 	end
 
 	local scoll = self.tmpscroll or self:GetScroll()
-	local maxscoll = self:GetMaxScroll()
 	local scollrate = 10
 
 	local lastclicktime = acive_button.LastClickTime or 0
@@ -351,21 +379,23 @@ function CLASS:OnMouseReleased()
 end
 
 function CLASS:SetScroll(scroll)
-	self.Scroll.Pos = math.Clamp(math.floor(scroll or 0), 0, self.Scroll.Max)
+	scroll = math.floor(scroll or 0)
+	scroll = math.max(scroll, 0)
+	scroll = math.min(scroll, self.Scroll.Max, g_scroll_max)
+
+	self.Scroll.Pos = scroll
 end
 
 function CLASS:GetScroll()
-	return math.Clamp(self.Scroll.Pos, 0, self.Scroll.Max)
+	return self.Scroll.Pos or 0
 end
 
 function CLASS:SetMaxScroll(max)
-	max = max or 0
+	max = math.floor(max or 0)
+	max = math.max(max, 0)
+	max = math.min(max, g_scroll_max)
 
-	if max <= 0 then
-		max = 0
-	end
-
-	self.Scroll.Max = math.floor(max)
+	self.Scroll.Max = max
 end
 
 function CLASS:GetMaxScroll()
@@ -377,11 +407,11 @@ function CLASS:IsScrollAble()
 end
 
 function CLASS:SetHorizontal(horizontal)
-	self.Layout.IsHorizontal = horizontal or false
+	self.Scroll.IsHorizontal = horizontal or false
 end
 
 function CLASS:GetHorizontal()
-	return self.Layout.IsHorizontal or false
+	return self.Scroll.IsHorizontal or false
 end
 
 function CLASS:AutoSetHorizontal()
@@ -391,23 +421,26 @@ end
 
 function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
-	if SERVER then
-		self:SetNWInt("ScrollPos", self.Scroll.Pos or 0)
-		self:SetNWInt("ScrollMax", self:GetMaxScroll())
 
+	if SERVER then
+		self:SetNetworkValue("Scroll", self.Scroll.NWInt)
 		return
 	end
 
-	self:SetNWVarCallback("ScrollPos", "Int", function(this, nwkey, oldvar, newvar)
-		self.Scroll.Pos = newvar
+	self:SetNetworkValueCallback("Scroll", function(this, nwkey, oldvar, newvar)
+		self.Scroll.NWInt = newvar
+
+		self:SetScroll(bit.band(newvar, g_scroll_max))
+		self:SetMaxScroll(bit.band(bit.rshift(newvar, g_scroll_max_offset), g_scroll_max))
+		self:SetHorizontal(bit.band(bit.rshift(newvar, g_scroll_ishorizontal_offset), 0x1) > 0)
 	end)
 
-	self:SetNWVarCallback("ScrollMax", "Int", function(this, nwkey, oldvar, newvar)
-		self:SetMaxScroll(newvar)
-	end)
+	local nwInt = self:GetNetworkValue("Scroll", 0)
+	self.Scroll.NWInt = nwInt
 
-	self.Scroll.Pos = self:GetNWInt("ScrollPos", 0)
-	self:SetMaxScroll(self:GetNWInt("ScrollMax", 0))
+	self:SetScroll(bit.band(nwInt, g_scroll_max))
+	self:SetMaxScroll(bit.band(bit.rshift(nwInt, g_scroll_max_offset), g_scroll_max))
+	self:SetHorizontal(bit.band(bit.rshift(nwInt, g_scroll_ishorizontal_offset), 0x1) > 0)
 end
 
 function CLASS:PreDupe()
@@ -420,7 +453,6 @@ end
 
 function CLASS:PostDupe(data)
 	self:SetScroll(data.Scroll)
-	self.DupeData = data
 end
 
 function CLASS:SetColor(...)

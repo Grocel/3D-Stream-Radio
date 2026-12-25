@@ -18,7 +18,12 @@ local g_whitelistFunction = {}
 
 local g_emptyFunction = function() end
 
-LIBNet.Receive("whitelist_check_url", function(len, ply)
+LIBNet.AddNetworkString("WhitelistCheckUrl")
+LIBNet.AddNetworkString("WhitelistCheckUrlResult")
+LIBNet.AddNetworkString("WhitelistQuickWhitelist")
+LIBNet.AddNetworkString("WhitelistClearCache")
+
+LIBNet.Receive("WhitelistCheckUrl", function(len, ply)
 	local url = net.ReadString()
 	local ent = net.ReadEntity()
 
@@ -30,7 +35,7 @@ LIBNet.Receive("whitelist_check_url", function(len, ply)
 	local context = LIB.BuildContext(ent, ply)
 
 	LIB.IsAllowedAsync(url, context, function(result, blockedByHook)
-		LIBNet.Start("whitelist_check_url_result")
+		LIBNet.Start("WhitelistCheckUrlResult")
 			net.WriteString(url)
 			net.WriteBool(result)
 			net.WriteBool(blockedByHook)
@@ -70,7 +75,7 @@ local function removeFromQuickWhitelistPlaylistMsg(url, ply)
 	end)
 end
 
-LIBNet.Receive("whitelist_quick_whitelist", function(len, ply)
+LIBNet.Receive("WhitelistQuickWhitelist", function(len, ply)
 	if not LIBUtil.IsAdmin(ply) then
 		return
 	end
@@ -92,7 +97,7 @@ end)
 
 function LIB.InvalidateCache()
 	LIBTimer.Once("Whitelist_InvalidateCache_Debounce", 0.2, function()
-		LIBNet.Start("whitelist_clear_cache")
+		LIBNet.Start("WhitelistClearCache")
 		net.Broadcast()
 	end)
 end

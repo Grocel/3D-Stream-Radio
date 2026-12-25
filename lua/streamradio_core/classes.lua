@@ -234,7 +234,7 @@ end
 function StreamRadioLib.CreateOBJ(name, ...)
 	name = normalize_classname(name)
 
-	local class = StreamRadioLib.Classes[name]
+	local class = StreamRadioLib.GetClass(name)
 	assert(istable(class), "Class '" .. name .. "' does not exist!")
 	assert(class.new, "Bad class table '" .. name .. "' detected!")
 
@@ -251,6 +251,13 @@ function StreamRadioLib.CreateOBJ(name, ...)
 	end
 
 	return obj
+end
+
+function StreamRadioLib.GetClass(name)
+	name = normalize_classname(name)
+
+	local classObj = StreamRadioLib.Classes[name]
+	return classObj
 end
 
 StreamRadioLib.ReloadClasses()

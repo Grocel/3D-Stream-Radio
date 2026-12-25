@@ -10,6 +10,12 @@ local string = string
 local net = net
 local ListenPath = ""
 
+LIBNet.AddNetworkString("EditorReturnFiles")
+LIBNet.AddNetworkString("EditorReturnPlaylist")
+LIBNet.AddNetworkString("EditorRequestFiles")
+LIBNet.AddNetworkString("EditorRequestPlaylist")
+LIBNet.AddNetworkString("EditorError")
+
 function LIB.GetPath( )
 	return ListenPath
 end
@@ -50,7 +56,7 @@ local function EditorLog(ply, msgstring, ...)
 end
 
 local function EditorError( ply, path, code )
-	LIBNet.Start("Editor_Error")
+	LIBNet.Start("EditorError")
 	StreamRadioLib.NetSendEditorError( path, code )
 
 	if ( IsValid( ply ) ) then
@@ -200,7 +206,7 @@ function LIB.OpenFolder( ply, path )
 			if not IsValid(ply) then return false end
 			if not istable(v) then return true end
 
-			LIBNet.Start("Editor_Return_Files")
+			LIBNet.Start("EditorReturnFiles")
 				StreamRadioLib.NetSendFileEditor(v.path, v.file, v.type, ListenPath)
 			net.Send(ply)
 		end, function()
@@ -230,7 +236,7 @@ function LIB.OpenFile( ply, path, type )
 			if not IsValid(ply) then return false end
 			if not istable(v) then return true end
 
-			LIBNet.Start("Editor_Return_Playlist")
+			LIBNet.Start("EditorReturnPlaylist")
 				StreamRadioLib.NetSendPlaylistEditor( v.url, v.name, ListenPath )
 			net.Send(ply)
 		end, function()
@@ -239,7 +245,7 @@ function LIB.OpenFile( ply, path, type )
 	end)
 end
 
-LIBNet.Receive( "Editor_Request_Files", function( len, ply )
+LIBNet.Receive( "EditorRequestFiles", function( len, ply )
 	if not IsValid(ply) then return false end
 	if not ply:IsAdmin() then return false end
 	local path, name, type, parentpath = StreamRadioLib.NetReceiveFileEditor( )
@@ -252,7 +258,7 @@ LIBNet.Receive( "Editor_Request_Files", function( len, ply )
 	end
 end )
 
-LIBNet.Receive( "Editor_Request_Playlist", function( len, ply )
+LIBNet.Receive( "EditorRequestPlaylist", function( len, ply )
 	if not IsValid(ply) then return end
 	if not ply:IsAdmin() then return EditorError(ply, path, StreamRadioLib.EDITOR_ERROR_NOADMIN) end
 

@@ -23,14 +23,14 @@ function CLASS:Create()
 			return
 		end
 
-		self:SetNWInt("PathType", v)
+		self:SetNetworkValue("PathType", v)
 		self:BuildList()
 	end
 
 	self.State = self:CreateListener({
 		Error = false,
 	}, function(this, k, v)
-		self:SetNWBool("Error", v)
+		self:SetNetworkValue("Error", v)
 		self:QueueCall("CallErrorState")
 	end)
 
@@ -192,21 +192,21 @@ function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
 
 	if SERVER then
-		self:SetNWInt("PathType", self.Path.Type)
-		self:SetNWBool("Error", self.State.Error)
+		self:SetNetworkValue("PathType", self.Path.Type)
+		self:SetNetworkValue("Error", self.State.Error)
 		return
 	end
 
-	self:SetNWVarCallback("PathType", "Int", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("PathType", function(this, nwkey, oldvar, newvar)
 		self.Path.Type = newvar
 	end)
 
-	self:SetNWVarCallback("Error", "Bool", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("Error", function(this, nwkey, oldvar, newvar)
 		self.State.Error = newvar
 	end)
 
-	self.Path.Type = self:GetNWInt("PathType", StreamRadioLib.TYPE_FOLDER)
-	self.State.Error = self:GetNWBool("Error", false)
+	self.Path.Type = self:GetNetworkValue("PathType", StreamRadioLib.TYPE_FOLDER)
+	self.State.Error = self:GetNetworkValue("Error", false)
 end
 
 function CLASS:PreDupe()

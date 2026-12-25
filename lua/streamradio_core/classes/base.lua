@@ -56,7 +56,7 @@ end
 
 function CLASS:SetName(name)
 	name = tostring(name or "")
-	name = string.gsub(name, "[%/%s]", "_")
+	name = string.gsub(name, "[%/%\\%s]", "_")
 
 	self.Name = name
 end

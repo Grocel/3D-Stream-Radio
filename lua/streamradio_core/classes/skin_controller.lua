@@ -6,7 +6,6 @@ if not istable(CLASS) then
 end
 
 local LIBNet = StreamRadioLib.Net
-local LIBNetwork = StreamRadioLib.Network
 local LIBUtil = StreamRadioLib.Util
 
 local emptyTableSafe = LIBUtil.EmptyTableSafe
@@ -36,6 +35,50 @@ local function g_decode(value)
 	return value
 end
 
+CLASS.NetDataSenders.net_skin = function(thisObj, data)
+	local skinencoded = thisObj:GetSkinEncoded()
+	local skinlen = #skinencoded
+
+	net.WriteUInt(skinlen, 16)
+	net.WriteData(skinencoded, skinlen)
+
+	LIBNet.WriteHash(thisObj:GetHashFromSkin(skinencoded))
+end
+
+CLASS.NetDataSenders.net_skintoserver = function(thisObj, data)
+	local skinEncoded = g_encode(data)
+	local skinLen = #skinEncoded
+
+	net.WriteUInt(skinLen, 16)
+	net.WriteData(skinEncoded, skinLen)
+end
+
+CLASS.NetDataReceivers.net_skin = function(thisClass, len, ply)
+	local skinLen = net.ReadUInt(16)
+	local skinEncoded = net.ReadData(skinLen)
+	local skinData = g_decode(skinEncoded)
+	local skinHash = LIBNet.ReadHash()
+
+	local data = {
+		skinData = skinData,
+		skinHash = skinHash,
+	}
+
+	return data
+end
+
+CLASS.NetDataReceivers.net_skintoserver = function(thisClass, len, ply)
+	local skinLen = net.ReadUInt(16)
+	local skinEncoded = net.ReadData(skinLen)
+	local skinData = g_decode(skinEncoded)
+
+	local data = {
+		skinData = skinData,
+	}
+
+	return data
+end
+
 function CLASS:Create()
 	BASE.Create(self)
 
@@ -49,33 +92,27 @@ function CLASS:Create()
 			self:NetworkSkin()
 		else
 			self:UpdateSkin()
-			self:SetNWString("Hash", v)
+			self:SetNetworkValue("Hash", v)
 		end
 	end)
 
 	if CLIENT then
-		self:NetReceive("skin", function(this, id, len, ply)
-			local skinlen = net.ReadUInt(16)
-			local skinencoded = net.ReadData(skinlen)
-			local newskindata = g_decode(skinencoded)
-			local newhash = LIBNet.ReceiveHash()
+		self:NetReceive("net_skin", function(this, id, data, len, ply)
+			local skinData = data.skinData
+			local skinHash = data.skinHash
 
 			-- Store the result of our request for later use
-			g_skincache:Set(newhash, newskindata)
-			self:SetSkin(newskindata)
+			g_skincache:Set(skinHash, skinData)
+			self:SetSkin(skinData)
 		end)
 	else
-		LIBNetwork.AddNetworkString("skin")
-		LIBNetwork.AddNetworkString("skinrequest")
-		LIBNetwork.AddNetworkString("skintoserver")
-
-		self:NetReceive("skinrequest", function(this, id, len, ply)
+		self:NetReceive("net_skinrequest", function(this, id, data, len, ply)
 			self.NetworkPlayerList[ply] = ply
 
 			self:NetworkSkin()
 		end)
 
-		self:NetReceive("skintoserver", function(this, id, len, ply)
+		self:NetReceive("net_skintoserver", function(this, id, data, len, ply)
 			self.NetworkPlayerList[ply] = ply
 
 			local players = player.GetHumans()
@@ -84,11 +121,7 @@ function CLASS:Create()
 				self.NetworkPlayerList[thisply] = thisply
 			end
 
-			local skinlen = net.ReadUInt(16)
-			local skinencoded = net.ReadData(skinlen)
-			local skindata = g_decode(skinencoded)
-
-			self:SetSkinOnServer(skindata, true)
+			self:SetSkinOnServer(data.skinData, true)
 		end)
 	end
 end
@@ -118,19 +151,11 @@ function CLASS:NetworkSkinInternal()
 			end
 		end
 
-		self:NetSend("skinrequest")
+		self:NetSend("net_skinrequest")
 		return
 	end
 
-	self:NetSendToPlayers("skin", function()
-		local skinencoded = self:GetSkinEncoded()
-		local skinlen = #skinencoded
-
-		net.WriteUInt(skinlen, 16)
-		net.WriteData(skinencoded, skinlen)
-
-		LIBNet.SendHash(self:GetHashFromSkin(skinencoded))
-	end, self.NetworkPlayerList)
+	self:NetSendToPlayers("net_skin", self.NetworkPlayerList)
 
 	emptyTableSafe(self.NetworkPlayerList)
 end
@@ -158,13 +183,7 @@ function CLASS:_SendSkinToServer()
 	if not self.Network.Active then return end
 	if not self._skintoserver then return end
 
-	self:NetSend("skintoserver", function()
-		local skinencoded = g_encode(self._skintoserver)
-		local skinlen = #skinencoded
-
-		net.WriteUInt(skinlen, 16)
-		net.WriteData(skinencoded, skinlen)
-	end)
+	self:NetSend("net_skintoserver", self._skintoserver)
 
 	self._skintoserver = nil
 end
@@ -228,7 +247,7 @@ function CLASS:SetPropertyOnServer(hierarchy, property, value)
 end
 
 function CLASS:GetHashFromSkin(skinEncoded)
-	local hash = LIBNetwork.Hash(skinEncoded)
+	local hash = LIBNet.Hash(skinEncoded)
 	return hash
 end
 
@@ -246,7 +265,7 @@ function CLASS:GetHash()
 	local curhash = self.Hash.value or ""
 
 	if CLIENT and self.Network.Active then
-		curhash = self:GetNWString("Hash", "")
+		curhash = self:GetNetworkValue("Hash", "")
 	end
 
 	return curhash
@@ -260,10 +279,10 @@ function CLASS:ActivateNetworkedMode()
 		return
 	end
 
-	local hash = self:GetNWString("Hash", "")
+	local hash = self:GetNetworkValue("Hash", "")
 	self.Hash.value = hash
 
-	self:SetNWVarCallback("Hash", "String", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("Hash", function(this, nwkey, oldvar, newvar)
 		self.Hash.value = newvar or ""
 	end)
 

@@ -25,22 +25,19 @@ function ENT:InitializeModel()
 	end
 end
 
-function ENT:Initialize( )
+function ENT:Initialize()
 	self:InitializeModel()
 
-	self:SetUseType( SIMPLE_USE )
-	self:PhysicsInit( SOLID_VPHYSICS )
-	self:SetMoveType( MOVETYPE_VPHYSICS )
-	self:SetSolid( SOLID_VPHYSICS )
+	self:SetUseType(SIMPLE_USE)
+	self:PhysicsInit(SOLID_VPHYSICS)
+	self:SetMoveType(MOVETYPE_VPHYSICS)
+	self:SetSolid(SOLID_VPHYSICS)
+
+	BaseClass.Initialize(self)
 
 	if not g_isLoaded then
 		return
 	end
-
-	BaseClass.Initialize( self )
-
-	self.old = {}
-	self.slavesradios = {}
 
 	self.ExtraURLs = {}
 	self.ExtraNames = {}
@@ -121,8 +118,22 @@ function ENT:Initialize( )
 
 	self:AddWireOutput("This Radio", "ENTITY", "For synchronizing radios")
 
+	self:AddWireOutput("Connected Radios", "ARRAY")
+	self:AddWireOutput("Connected Master Radio", "ENTITY")
+
 	self:InitWirePorts()
 	self:SetSettings()
+
+	self:TriggerWireOutput("This Radio", self)
+
+	self:SetMasterRadio(NULL)
+	self:SetSuperMasterRadio(NULL)
+
+	self:RequestDeploySuperMasterRadio()
+	self:RequestDeployConnectedRadios()
+
+	self:HandleMasterRadioChange()
+	self:HandleSuperMasterRadioChange()
 
 	self:MarkForUpdatePlaybackLoopMode()
 end
@@ -263,7 +274,8 @@ function ENT:UpdateVolume()
 
 	local volume_ent = self:GetVolume()
 	local volume_stream = streamObj:GetVolume()
-	local old = self.old
+
+	local old = self._Old
 
 	if volume_ent ~= old.Volume_ent then
 		streamObj:SetVolume(volume_ent)
@@ -358,8 +370,6 @@ function ENT:WiremodThink()
 	self:TriggerWireOutput("Spectrum", self._spectrum)
 	self:TriggerWireOutput("Sound Level", streamObj:GetAverageLevel())
 
-	self:TriggerWireOutput("This Radio", self)
-
 	local err = LIBError.STREAM_ERROR_WIRE_ADVOUT_DISABLED
 
 	if hasadvoutputs then
@@ -368,10 +378,13 @@ function ENT:WiremodThink()
 
 	self:TriggerWireOutput("Error", err)
 	self:TriggerWireOutput("Error Text", LIBError.GetStreamErrorInfo(err).description)
+
+	self:TriggerWireOutput("Connected Radios", self:GetConnectedRadios())
+	self:TriggerWireOutput("Connected Master Radio", self:GetSuperMasterRadio())
 end
 
-function ENT:InternalThink( )
-	BaseClass.InternalThink( self )
+function ENT:InternalThink()
+	BaseClass.InternalThink(self)
 
 	self:UpdateVolume()
 end
@@ -379,7 +392,9 @@ end
 function ENT:InternalSlowThink()
 	BaseClass.InternalSlowThink(self)
 
-	if not self:GetMasterRadioRecursive() then
+	self:MasterRadioThink()
+
+	if not self:GetSuperMasterRadio() then
 		local oldActivateURL = self.ActivateExtraURL or ""
 		local oldActivateName = self.ActivateExtraName or ""
 
@@ -438,7 +453,7 @@ end
 function ENT:OnGUIReady(...)
 	BaseClass.OnGUIReady(self, ...)
 
-	if self:GetMasterRadioRecursive() then
+	if self:GetSuperMasterRadio() then
 		return
 	end
 
@@ -605,8 +620,7 @@ function ENT:StreamOnTrackEnd(stream)
 		return
 	end
 
-	local masterradio = self:GetMasterRadioRecursive()
-	if masterradio then
+	if self:GetSuperMasterRadio() then
 		return
 	end
 
@@ -622,8 +636,10 @@ function ENT:StreamOnTrackEnd(stream)
 	stream:Play(true)
 end
 
-function ENT:OnMasterradioChange(masterradio, oldmasterradio)
-	if IsValid(masterradio) then return end
+function ENT:OnSuperMasterRadioChange(oldMaster, newMaster)
+	if IsValid(newMaster) then
+		return
+	end
 
 	if self._wire_reenableports then
 		for k, v in pairs(self._wire_reenableports) do
@@ -638,48 +654,6 @@ end
 function ENT:OnRemove()
 	self:OnRemoveShared()
 	BaseClass.OnRemove(self)
-end
-
-local function getPlayerName(ply)
-	if not IsValid(ply) then
-		return "<Unknown>"
-	end
-
-	return "'" .. StreamRadioLib.Print.GetPlayerString(ply) .. "'"
-end
-
-function ENT:NWOverflowKill()
-	if SERVER then
-		local message = nil
-		local owner = self:GetRealRadioOwner()
-		local user = self:GetLastUser()
-		local logForPly = owner
-
-		if not IsValid(user) then
-			user = owner
-		end
-
-		if not IsValid(logForPly) then
-			logForPly = user
-		end
-
-		local message = string.format(
-			"Network overflow/spam detected. Stream Radio '%s' removed! Owner: %s, Last user: %s.",
-			tostring(self),
-			getPlayerName(owner),
-			getPlayerName(user)
-		)
-
-		StreamRadioLib.Print.Msg(owner, message)
-
-		if user ~= owner then
-			StreamRadioLib.Print.Msg(user, message)
-		end
-
-		StreamRadioLib.Print.Log(logForPly, message)
-	end
-
-	BaseClass.NWOverflowKill(self)
 end
 
 function ENT:OnPreEntityCopy()
@@ -898,7 +872,7 @@ function ENT:OnWireInputTrigger(name, value, wired)
 	end
 
 	-- Disable Wire inputs in case of a synchronisation with a master radio
-	if self:GetMasterRadioRecursive() then
+	if self:GetSuperMasterRadio() then
 		self._wire_reenableports = self._wire_reenableports or {}
 
 		if wired then

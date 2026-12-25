@@ -7,34 +7,51 @@ end
 
 local BASE = CLASS:GetBaseClass()
 
+local g_fraction_bits = 24
+local g_fraction_steps = bit.lshift(1, g_fraction_bits) - 1
+local g_allowedit_offset = g_fraction_bits
+
 function CLASS:Create()
 	BASE.Create(self)
+
+	local fractionBits = 0
+	local allowEditBits = 0
 
 	self.Progress = self:CreateListener({
 		Fraction = 0,
 		AllowEdit = false,
+		NWInt = 0,
 	}, function(this, k, v)
 		if k == "Fraction" then
-			if v > 1 then
-				self.Progress.Fraction = 1
-				return
-			end
+			v = math.Clamp(v, 0, 1)
 
-			if v < 0 then
-				self.Progress.Fraction = 0
+			if self.Progress.Fraction ~= v then
+				self.Progress.Fraction = v
 				return
 			end
 
 			self:CallHook("OnFractionChange", v)
 			self:UpdateText()
 
-			self:SetNWFloat("Fraction", v)
 			self:InvalidateLayout(true)
+
+			fractionBits = math.floor(v * g_fraction_steps)
+			fractionBits = bit.band(fractionBits, g_fraction_steps)
+
+			self.Progress.NWInt = bit.bor(fractionBits, allowEditBits)
 		end
 
 		if k == "AllowEdit" then
-			self:SetNWBool(k, v)
+			allowEditBits = v and 1 or 0
+			allowEditBits = bit.band(allowEditBits, 0x1)
+			allowEditBits = bit.lshift(allowEditBits, g_allowedit_offset)
+
+			self.Progress.NWInt = bit.bor(fractionBits, allowEditBits)
 			self:InvalidateLayout()
+		end
+
+		if k == "NWInt" then
+			self:SetNetworkValue("Progress", v)
 		end
 	end)
 
@@ -59,17 +76,17 @@ function CLASS:Create()
 	}
 
 	if not SERVER then
-		self.Colors.Disabled = Color(128,128,128)
-		self.Colors.DisabledText = Color(255,255,255)
-		self.Colors.DisabledIcon = Color(255,255,255)
+		self.Colors.Disabled = Color(128, 128, 128)
+		self.Colors.DisabledText = Color(255, 255, 255)
+		self.Colors.DisabledIcon = Color(255, 255, 255)
 
-		self.Colors.Hover = Color(192,192,192)
-		self.Colors.HoverText = Color(0,0,0)
-		self.Colors.HoverIcon = Color(255,255,255)
+		self.Colors.Hover = Color(192, 192, 192)
+		self.Colors.HoverText = Color(0, 0, 0)
+		self.Colors.HoverIcon = Color(255, 255, 255)
 
-		self.Colors.NoHover = Color(255,255,255)
-		self.Colors.NoHoverText = Color(0,0,0)
-		self.Colors.NoHoverIcon = Color(255,255,255)
+		self.Colors.NoHover = Color(255, 255, 255)
+		self.Colors.NoHoverText = Color(0, 0, 0)
+		self.Colors.NoHoverIcon = Color(255, 255, 255)
 
 		self.Colors = self.Colors + function(this, k, v)
 			if k == "Main" then
@@ -86,7 +103,7 @@ function CLASS:Create()
 			if k == "Secondary" then
 				return
 			end
-	
+
 			self:QueueCall("UpdateColor")
 		end
 	end
@@ -228,6 +245,7 @@ function CLASS:FractionChangeText(fraction)
 end
 
 function CLASS:SetFraction(fraction)
+	fraction = math.Clamp(fraction or 0, 0, 1)
 	self.Progress.Fraction = fraction or 0
 end
 
@@ -375,21 +393,22 @@ function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
 
 	if SERVER then
-		self:SetNWFloat("Fraction", self:GetFraction())
-		self:SetNWBool("AllowEdit", self:GetAllowFractionEdit())
+		self:SetNetworkValue("Progress", self.Progress.NWInt)
 		return
 	end
 
-	self:SetNWVarCallback("Fraction", "Float", function(this, nwkey, oldvar, newvar)
-		self:SetFraction(newvar)
+	self:SetNetworkValueCallback("Progress", function(this, nwkey, oldvar, newvar)
+		self.Progress.NWInt = newvar
+
+		self:SetFraction(bit.band(newvar, g_fraction_steps) / g_fraction_steps)
+		self:SetAllowFractionEdit(bit.band(bit.rshift(newvar, g_allowedit_offset), 0x1) > 0)
 	end)
 
-	self:SetNWVarCallback("AllowEdit", "Bool", function(this, nwkey, oldvar, newvar)
-		self:SetAllowFractionEdit(newvar)
-	end)
+	local nwInt = self:GetNetworkValue("Progress", 0)
+	self.Progress.NWInt = nwInt
 
-	self:SetFraction(self:GetNWFloat("Fraction", 0))
-	self:SetAllowFractionEdit(self:GetNWBool("AllowEdit", false))
+	self:SetFraction(bit.band(nwInt, g_fraction_steps) / g_fraction_steps)
+	self:SetAllowFractionEdit(bit.band(bit.rshift(nwInt, g_allowedit_offset), 0x1) > 0)
 end
 
 function CLASS:PreDupe()

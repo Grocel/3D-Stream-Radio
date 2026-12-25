@@ -20,7 +20,6 @@ local EmptyVector = Vector()
 
 local BASS3 = nil
 
-local LIBNetwork = StreamRadioLib.Network
 local LIBBass = StreamRadioLib.Bass
 local LIBError = StreamRadioLib.Error
 local LIBUtil = StreamRadioLib.Util
@@ -114,6 +113,77 @@ local function loadLibs()
 	end
 end
 
+CLASS.StateTable = {
+	"Error",
+	"Time",
+	"ForceTime",
+	"Length",
+	"Ended",
+	"ValidChannel",
+}
+
+CLASS.StateTable_r = {}
+
+for i, v in ipairs(CLASS.StateTable) do
+	CLASS.StateTable_r[v] = i
+end
+
+CLASS.NetDataSenders.net_clientstate = function(thisObj, data)
+	net.WriteUInt(#data, 16)
+
+	for i, v in pairs(data) do
+		local key = v.key
+		local value = v.value
+
+		net.WriteUInt(v.key_index, 4)
+
+		if key == "Error" then
+			net.WriteInt(value or 0, 24)
+		elseif key == "Time" then
+			net.WriteDouble(value or 0)
+		elseif key == "ForceTime" then
+			net.WriteDouble(value or 0)
+		elseif key == "Length" then
+			net.WriteDouble(value or 0)
+		else
+			net.WriteBool(value or false)
+		end
+	end
+end
+
+CLASS.NetDataReceivers.net_clientstate = function(thisClass, len, ply)
+	local bufferlen = net.ReadUInt(16)
+	local data = {}
+
+	for i = 1, bufferlen do
+		local key = net.ReadUInt(4)
+
+		key = thisClass.StateTable[key]
+		if not key then return end
+
+		local value = nil
+
+		if key == "Error" then
+			value = net.ReadInt(24)
+		elseif key == "Time" then
+			value = net.ReadDouble()
+		elseif key == "ForceTime" then
+			value = net.ReadDouble()
+		elseif key == "Length" then
+			value = net.ReadDouble()
+		else
+			value = net.ReadBool()
+		end
+
+		data[#data + 1] = {
+			key = key,
+			value = value,
+		}
+	end
+
+	return data
+end
+
 function CLASS:Create()
 	BASE.Create(self)
 
@@ -158,7 +228,7 @@ function CLASS:Create()
 				return
 			end
 
-			self:SetNWString("URL", v)
+			self:SetNetworkValue("URL", v)
 
 			self.TimeOffset = 0
 			self._wouldpredownload = nil
@@ -215,28 +285,13 @@ function CLASS:Create()
 
 		if k == "SVMul" then
 			self:CallHook("OnVolumeChange", v)
-			self:SetNWFloat("Volume", v)
+			self:SetNetworkValue("Volume", v)
 		end
 
 		self:UpdateChannelVolume()
 	end)
 
 	self._isseeking = false
-
-	self.StateTable = {
-		"Error",
-		"Time",
-		"ForceTime",
-		"Length",
-		"Ended",
-		"ValidChannel",
-	}
-
-	self.StateTable_r = {}
-
-	for i, v in ipairs(self.StateTable) do
-		self.StateTable_r[v] = i
-	end
 
 	LIBBass.ClearCache()
 
@@ -255,13 +310,13 @@ function CLASS:Create()
 	}, function(this, k, v)
 		if k == "PlayMode" then
 			self:UpdateChannelPlayMode()
-			self:SetNWInt("PlayMode", v)
+			self:SetNetworkValue("PlayMode", v)
 			self:CallHook("OnPlayModeChange", v)
 		end
 
 		if k == "Loop" then
 			self:UpdateChannelLoop()
-			self:SetNWBool("Loop", v)
+			self:SetNetworkValue("Loop", v)
 		end
 
 		if k == "Stopped" and v then
@@ -284,7 +339,7 @@ function CLASS:Create()
 		if k == "Name" then
 			self:RemoveChannel(true)
 			self:Reconnect()
-			self:SetNWString("Name", v)
+			self:SetNetworkValue("Name", v)
 		end
 
 		if k == "Ended" and v then
@@ -354,32 +409,9 @@ function CLASS:Create()
 	end
 
 	if SERVER then
-		LIBNetwork.AddNetworkString("clientstate")
-
-		self:NetReceive("clientstate", function(this, id, len, ply)
-			local bufferlen = net.ReadUInt(16)
-
-			for i = 1, bufferlen do
-				local key = net.ReadUInt(4)
-
-				key = self.StateTable[key]
-				if not key then return end
-
-				local value = nil
-
-				if key == "Error" then
-					value = net.ReadInt(24)
-				elseif key == "Time" then
-					value = net.ReadDouble()
-				elseif key == "ForceTime" then
-					value = net.ReadDouble()
-				elseif key == "Length" then
-					value = net.ReadDouble()
-				else
-					value = net.ReadBool()
-				end
-
-				self:SetClientState(ply, key, value)
+		self:NetReceive("net_clientstate", function(this, id, data, len, ply)
+			for i, item in ipairs(data) do
+				self:SetClientState(ply, item.key, item.value)
 			end
 		end)
 	end
@@ -391,39 +423,39 @@ function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
 
 	if SERVER then
-		self:SetNWFloat("Volume", self.Volume.SVMul)
-		self:SetNWString("URL", self.URL.external)
-		self:SetNWInt("PlayMode", self.State.PlayMode)
-		self:SetNWBool("Loop", self.State.Loop)
-		self:SetNWString("Name", self.State.Name)
+		self:SetNetworkValue("Volume", self.Volume.SVMul)
+		self:SetNetworkValue("URL", self.URL.external)
+		self:SetNetworkValue("PlayMode", self.State.PlayMode)
+		self:SetNetworkValue("Loop", self.State.Loop)
+		self:SetNetworkValue("Name", self.State.Name)
 		return
 	end
 
-	self:SetNWVarCallback("Volume", "Float", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("Volume", function(this, nwkey, oldvar, newvar)
 		self.Volume.SVMul = newvar
 	end)
 
-	self:SetNWVarCallback("URL", "String", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("URL", function(this, nwkey, oldvar, newvar)
 		self.URL.external = newvar
 	end)
 
-	self:SetNWVarCallback("PlayMode", "Int", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("PlayMode", function(this, nwkey, oldvar, newvar)
 		self.State.PlayMode = newvar
 	end)
 
-	self:SetNWVarCallback("Loop", "Bool", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("Loop", function(this, nwkey, oldvar, newvar)
 		self.State.Loop = newvar
 	end)
 
-	self:SetNWVarCallback("Name", "String", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("Name", function(this, nwkey, oldvar, newvar)
 		self.State.Name = newvar
 	end)
 
-	self.Volume.SVMul = self:GetNWFloat("Volume", 1)
-	self.URL.external = self:GetNWString("URL", "")
-	self.State.PlayMode = self:GetNWInt("PlayMode", StreamRadioLib.STREAM_PLAYMODE_STOP)
-	self.State.Loop = self:GetNWBool("Loop", false)
-	self.State.Name = self:GetNWString("Name", "")
+	self.Volume.SVMul = self:GetNetworkValue("Volume", 1)
+	self.URL.external = self:GetNetworkValue("URL", "")
+	self.State.PlayMode = self:GetNetworkValue("PlayMode", StreamRadioLib.STREAM_PLAYMODE_STOP)
+	self.State.Loop = self:GetNetworkValue("Loop", false)
+	self.State.Name = self:GetNetworkValue("Name", "")
 end
 
 function CLASS:SetClientStateOnServer(key, value)
@@ -472,28 +504,7 @@ function CLASS:NetworkClientState()
 		self.Old_ClientStateListBuffer[key] = value
 	end
 
-	self:NetSend("clientstate", function()
-		net.WriteUInt(#sendbuffer, 16)
-
-		for i, v in pairs(sendbuffer) do
-			local key = v.key
-			local value = v.value
-
-			net.WriteUInt(v.key_index, 4)
-
-			if key == "Error" then
-				net.WriteInt(value or 0, 24)
-			elseif key == "Time" then
-				net.WriteDouble(value or 0)
-			elseif key == "ForceTime" then
-				net.WriteDouble(value or 0)
-			elseif key == "Length" then
-				net.WriteDouble(value or 0)
-			else
-				net.WriteBool(value or false)
-			end
-		end
-	end)
+	self:NetSend("net_clientstate", sendbuffer)
 end
 
 function CLASS:CleanUpClientStateList()
@@ -692,9 +703,9 @@ function CLASS:FastThink()
 		local timeA = self:GetMasterTime()
 
 		if game.SinglePlayer() then
-			self:SetNWFloat("MasterTime", timeA)
+			self:SetNetworkValue("MasterTime", timeA)
 		else
-			local timeB = self:GetNWFloat("MasterTime", 0)
+			local timeB = self:GetNetworkValue("MasterTime", 0)
 			local dt = math.abs(timeA - timeB)
 
 			-- add random noise to avoid uneven network load
@@ -706,7 +717,7 @@ function CLASS:FastThink()
 			end
 
 			if dt >= maxDt then
-				self:SetNWFloat("MasterTime", timeA)
+				self:SetNetworkValue("MasterTime", timeA)
 			end
 		end
 	end
@@ -1858,7 +1869,7 @@ function CLASS:GetMasterTime()
 		return calctime
 	end
 
-	return self:GetNWFloat("MasterTime", 0)
+	return self:GetNetworkValue("MasterTime", 0)
 end
 
 function CLASS:GetMasterLength()

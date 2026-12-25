@@ -3,7 +3,6 @@ local LIB = StreamRadioLib:NewLib("Tool")
 
 local LIBHook = nil
 local LIBLocale = nil
-local LIBNetwork = nil
 local LIBNet = nil
 
 function LIB.GetTool(ply, toolmode)
@@ -548,11 +547,6 @@ end
 local callback = nil
 
 function LIB.RegisterClientToolHook(tool, toolhook)
-	if SERVER then
-		LIBNetwork.AddNetworkString("ClientToolHook")
-		return
-	end
-
 	if callback then return end
 
 	callback = function()
@@ -588,8 +582,10 @@ end
 function LIB.Load()
 	LIBHook = StreamRadioLib.Hook
 	LIBLocale = StreamRadioLib.Locale
-	LIBNetwork = StreamRadioLib.Network
+	LIBNet = StreamRadioLib.Network
 	LIBNet = StreamRadioLib.Net
+
+	LIBNet.AddNetworkString("ClientToolHook")
 
 	LIB.ReloadToolSetups()
 

@@ -147,9 +147,8 @@ function CLASS:BuildLines()
 
 	if IsValid(aimedpanel) then
 		addLine(self, 1, "Panel Info")
-		addLine(self, 1, " Object:    %s", tostring(aimedpanel)) 
+		addLine(self, 1, " Object:    %s", tostring(aimedpanel))
 		addLine(self, 1, " Name:      %s", aimedpanel:GetName())
-		addLine(self, 1, " NW Name:   %s", aimedpanel:GetNWName())
 		addLine(self, 1, " Skin ID:   %s", aimedpanel:GetSkinIdentifyerHierarchy())
 	else
 		addLine(self, 1, "Panel Info")

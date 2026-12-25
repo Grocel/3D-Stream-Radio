@@ -28,7 +28,7 @@ function LIB.CreateDir( path )
 	if not path then return false end
 	if path == "" then return false end
 
-	LIBNet.Start("Editor_Request_Playlist")
+	LIBNet.Start("EditorRequestPlaylist")
 	net.WriteUInt( 0, 4 )
 	net.WriteString( path )
 	net.SendToServer( )
@@ -49,7 +49,7 @@ function LIB.Save( path, DataTab )
 	if not ply:IsAdmin() then return false end
 
 	--Start
-	LIBNet.Start("Editor_Request_Playlist")
+	LIBNet.Start("EditorRequestPlaylist")
 	net.WriteUInt(1, 4)
 	net.WriteString(path)
 	net.SendToServer()
@@ -61,7 +61,7 @@ function LIB.Save( path, DataTab )
 		if isstring(k) then return end
 
 		--Body
-		LIBNet.Start("Editor_Request_Playlist")
+		LIBNet.Start("EditorRequestPlaylist")
 		net.WriteUInt( 2, 4 )
 		StreamRadioLib.NetSendPlaylistEditor(v["url"], v["name"], path)
 		net.SendToServer( )
@@ -70,7 +70,7 @@ function LIB.Save( path, DataTab )
 		if not ply:IsAdmin() then return false end
 
 		--Finish
-		LIBNet.Start("Editor_Request_Playlist")
+		LIBNet.Start("EditorRequestPlaylist")
 		net.WriteUInt(3, 4)
 		net.WriteUInt(DataTab["format"], 8)
 		net.WriteUInt(#DataTab, 16)
@@ -90,7 +90,7 @@ function LIB.Remove(path, format)
 	if not IsValid(ply) then return false end
 	if not ply:IsAdmin() then return false end
 
-	LIBNet.Start("Editor_Request_Playlist")
+	LIBNet.Start("EditorRequestPlaylist")
 	net.WriteUInt(4, 4)
 	net.WriteUInt(format, 8)
 	net.WriteString(path)
@@ -111,7 +111,7 @@ function LIB.Copy(path_old, path_new)
 	if not IsValid(ply) then return false end
 	if not ply:IsAdmin() then return false end
 
-	LIBNet.Start("Editor_Request_Playlist")
+	LIBNet.Start("EditorRequestPlaylist")
 	net.WriteUInt(5, 4)
 	net.WriteString(path_old)
 	net.WriteString(path_new)
@@ -132,7 +132,7 @@ function LIB.Rename(path_old, path_new)
 	if not IsValid(ply) then return false end
 	if not ply:IsAdmin() then return false end
 
-	LIBNet.Start("Editor_Request_Playlist")
+	LIBNet.Start("EditorRequestPlaylist")
 	net.WriteUInt(6, 4)
 	net.WriteString(path_old)
 	net.WriteString(path_new)
@@ -155,7 +155,7 @@ function LIB.SetCallback(func, this, ...)
 	g_callbackObj = this
 end
 
-LIBNet.Receive("Editor_Return_Files", function( length )
+LIBNet.Receive("EditorReturnFiles", function( length )
 	local path, name, type, filepath = StreamRadioLib.NetReceiveFileEditor( )
 	if not isfunction(g_callbackFunc) then return end
 
@@ -166,7 +166,7 @@ LIBNet.Receive("Editor_Return_Files", function( length )
 	end
 end)
 
-LIBNet.Receive("Editor_Return_Playlist", function( length )
+LIBNet.Receive("EditorReturnPlaylist", function( length )
 	local url, name, filepath = StreamRadioLib.NetReceivePlaylistEditor( )
 	if not isfunction(g_callbackFunc) then return end
 
@@ -177,7 +177,7 @@ LIBNet.Receive("Editor_Return_Playlist", function( length )
 	end
 end)
 
-LIBNet.Receive("Editor_Error", function( length )
+LIBNet.Receive("EditorError", function( length )
 	local path, code = StreamRadioLib.NetReceiveEditorError( )
 	if not isfunction(g_callbackFunc) then return end
 

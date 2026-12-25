@@ -183,7 +183,6 @@ local function SetupPath(folder1, folder2)
 	return folder1 .. "/" .. folder2
 end
 
-
 local function ConvertVirtualFilename(filename)
 	filename = filename or ""
 
@@ -197,7 +196,7 @@ local function ConvertVirtualFilename(filename)
 		return filename
 	end
 
-	local noext = string.sub(filename, 0, -(2 + #ext))
+	local noext = string.sub(filename, 1, -(2 + #ext))
 	filename = noext .. "_" .. ext .. ".txt"
 
 	return filename
@@ -243,8 +242,8 @@ end
 local function SanitizeData(data)
 	local tmp = {}
 	for k, v in pairs(data) do
-		local url = string.Trim(tostring(v.url or v.uri or v.link or v.source or v.path or ""))
-		local name = string.Trim(tostring(v.name or v.title or ""))
+		local url = LIBString.TruncateStreamParameter(v.url or v.uri or v.link or v.source or v.path or "")
+		local name = LIBString.TruncateStreamParameter(v.name or v.title or "")
 
 		if url == "" then
 			continue

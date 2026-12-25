@@ -4,10 +4,10 @@ DEFINE_BASECLASS("base_anim")
 
 local StreamRadioLib = StreamRadioLib
 
-local LIBNetwork = StreamRadioLib.Network
 local LIBWire = StreamRadioLib.Wire
 local LIBUtil = StreamRadioLib.Util
 local LIBHook = StreamRadioLib.Hook
+local LIBString = StreamRadioLib.String
 
 local WireLib = WireLib
 
@@ -20,63 +20,340 @@ ENT.Editable = false
 ENT.Spawnable = false
 ENT.AdminOnly = false
 
-function ENT:AddDTNetworkVar(datatype, name, ...)
-	if not g_isLoaded then
-		return
-	end
-
-	return LIBNetwork.AddDTNetworkVar(self:GetTable(), datatype, name, ...)
-end
-
-function ENT:SetDTVarCallback(name, callback)
-	if not g_isLoaded then
-		return
-	end
-
-	LIBNetwork.SetDTVarCallback(self:GetTable(), name, function(...)
-		if not IsValid(self) then
-			return
-		end
-
-		callback(...)
-	end)
-end
-
 function ENT:SetupDataTables()
-	if not g_isLoaded then
+	StreamRadioLib.RegisterRadio(self)
+
+	self._Old = self._Old or {}
+	self._NetworkObjectMap = self._NetworkObjectMap or {}
+	self._NetworkObjectMapCallbacks = self._NetworkObjectMapCallbacks or {}
+
+	self:NetworkVar("String", "DataContainer1")
+	self:NetworkVar("String", "DataContainer2")
+	self:NetworkVar("String", "DataContainer3")
+	self:NetworkVar("String", "DataContainer4")
+
+	self:NetworkVar("Bool", "InternalLoop")
+
+	self:NetworkVar("Int", "InternalPlayMode")
+
+	self:NetworkVar("Float", "InternalMasterTime")
+	self:NetworkVar("Float", "InternalVolume")
+
+	self:NetworkVar("Entity", "RadioOwner")
+	self:NetworkVar("Entity", "LastUser")
+	self:NetworkVar("Entity", "LastUsingEntity")
+
+	self:NetworkVarNotify("InternalLoop", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("stream", "Loop", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("InternalVolume", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("stream", "Volume", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("InternalPlayMode", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("stream", "PlayMode", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("DataContainer1", self.HandleDataContainerUpdateNextTick)
+	self:NetworkVarNotify("DataContainer2", self.HandleDataContainerUpdateNextTick)
+	self:NetworkVarNotify("DataContainer3", self.HandleDataContainerUpdateNextTick)
+	self:NetworkVarNotify("DataContainer4", self.HandleDataContainerUpdateNextTick)
+end
+
+function ENT:HandleDataContainerUpdateNextTick()
+	self._DataContainerUpdate = true
+end
+
+local g_containerDataSlots = 10
+
+function ENT:HandleDataContainerUpdate()
+	self._DataContainer = nil
+
+	local data = {
+		self:GetDataContainer1() or "",
+		self:GetDataContainer2() or "",
+		self:GetDataContainer3() or "",
+		self:GetDataContainer4() or "",
+	}
+
+	data = table.concat(data)
+	data = LIBString.GetBinaryPacker():Separate(data)
+
+	self._DataContainer = data
+
+	if SERVER then
+		self._DataContainerBuffer = data
+	end
+
+	self:OnDataContainerUpdate(data)
+end
+
+function ENT:SetDataContainer(data)
+	if CLIENT then
 		return
 	end
 
-	StreamRadioLib.RegisterRadio(self)
-	LIBNetwork.SetupDataTables(self)
+	local tmp = {}
 
-	self:AddDTNetworkVar( "Entity", "RadioOwner" )
-	self:AddDTNetworkVar( "Entity", "LastUser" )
-	self:AddDTNetworkVar( "Entity", "LastUsingEntity" )
+	for i = 1, g_containerDataSlots do
+		local v = data[i] or ""
+		tmp[i] = v
+	end
+
+	data = LIBString.GetBinaryPacker():Concat(tmp)
+
+	local len = #data
+
+	if len > 2000 then
+		error(string.format("SetDataContainer: Data is longer than 2000 bytes, got %i bytes.", len))
+		return
+	end
+
+	local c1 = string.sub(data, 1, 500)
+	local c2 = string.sub(data, 501, 1000)
+	local c3 = string.sub(data, 1001, 1500)
+	local c4 = string.sub(data, 1501, 2000)
+
+	self:SetDataContainer1(c1)
+	self:SetDataContainer2(c2)
+	self:SetDataContainer3(c3)
+	self:SetDataContainer4(c4)
+
+	self:HandleDataContainerUpdateNextTick()
 end
 
-function ENT:SetAnim( Animation, Frame, Rate )
+function ENT:SetDataContainerFromBufferNextTick()
+	self._DataContainerBufferPull = true
+end
+
+function ENT:SetDataContainerFromBuffer()
+	self:SetDataContainer(self._DataContainerBuffer)
+end
+
+function ENT:SetDataContainerBufferParameter(slot, value)
+	if CLIENT then
+		return
+	end
+
+	if slot > g_containerDataSlots then
+		error("above max slot")
+		return
+	end
+
+	self._DataContainerBuffer[slot] = value
+	self:SetDataContainerFromBufferNextTick()
+end
+
+function ENT:GetDataContainerParameter(slot, fromBuffer)
+	if slot > g_containerDataSlots then
+		error("above max slot")
+		return
+	end
+
+	local dataContainer = nil
+
+	if SERVER and fromBuffer then
+		dataContainer = self._DataContainerBuffer
+	else
+		dataContainer = self._DataContainer
+	end
+
+	if not dataContainer then
+		return nil
+	end
+
+	return dataContainer[slot]
+end
+
+function ENT:OnDataContainerUpdate()
+	local oldContainer = self._Old.DataContainer or {}
+	self._Old.DataContainer = oldContainer
+
+	local internalStreamName = self:GetInternalStreamName()
+	local internalStreamURL = self:GetInternalStreamURL()
+
+	local oldInternalStreamName = oldContainer["internalStreamName"]
+	local oldInternalStreamURL = oldContainer["internalStreamURL"]
+
+	if oldInternalStreamName ~= internalStreamName then
+		self:CallNetworkValueCallbackForObject("stream", "Name", oldInternalStreamName, internalStreamName)
+	end
+
+	if oldInternalStreamURL ~= internalStreamURL then
+		self:CallNetworkValueCallbackForObject("stream", "URL", oldInternalStreamURL, internalStreamURL)
+	end
+
+	oldContainer["internalStreamName"] = internalStreamName
+	oldContainer["internalStreamURL"] = internalStreamURL
+end
+
+function ENT:GetNetworkValueForObject(objName, key)
+	local handlers = self._NetworkObjectMap[objName]
+	local handler = handlers and handlers[key]
+	local getter = handler and handler.getter
+
+	if not getter then
+		error(string.format("No getter for '%s' | '%s' found!", objName, key))
+		return nil
+	end
+
+	local value = getter(self, objName, key)
+	return value
+end
+
+function ENT:SetNetworkValueForObject(objName, key, value)
+	local handlers = self._NetworkObjectMap[objName]
+	local handler = handlers and handlers[key]
+	local setter = handler and handler.setter
+
+	if not setter then
+		error(string.format("No setter for '%s' | '%s' found!", objName, key))
+		return
+	end
+
+	setter(self, objName, key, value)
+end
+
+function ENT:SetNetworkValueCallbackForObject(objName, key, proxyfunc)
+	self._NetworkObjectMapCallbacks[objName] = self._NetworkObjectMapCallbacks[objName] or {}
+	self._NetworkObjectMapCallbacks[objName][key] = proxyfunc
+end
+
+function ENT:CallNetworkValueCallbackForObject(objName, key, oldv, newv)
+	local callbacks = self._NetworkObjectMapCallbacks[objName]
+	local callback = callbacks and callbacks[key]
+
+	if not callback then
+		return
+	end
+
+	callback(self, oldv, newv)
+end
+
+function ENT:AddObjectNetworkHandler(params)
+	local obj = params.obj
+	local key = params.key
+	local getter = params.getter
+	local setter = params.setter
+
+	self._NetworkObjectMap[obj] = self._NetworkObjectMap[obj] or {}
+	self._NetworkObjectMap[obj][key] = {
+		obj = obj,
+		key = key,
+		getter = getter,
+		setter = setter,
+	}
+end
+
+function ENT:InitializeObjectNetworkMap()
+	self:AddObjectNetworkHandler({
+		obj = "stream",
+		key = "URL",
+		getter = function(self, obj, key)
+			return self:GetInternalStreamURL()
+		end,
+		setter = function(this, obj, key, value)
+			self:SetInternalStreamURL(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "stream",
+		key = "Name",
+		getter = function(this, obj, key)
+			return this:GetInternalStreamName()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetInternalStreamName(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "stream",
+		key = "PlayMode",
+		getter = function(this, obj, key)
+			return this:GetInternalPlayMode()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetInternalPlayMode(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "stream",
+		key = "Loop",
+		getter = function(this, obj, key)
+			return this:GetInternalLoop()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetInternalLoop(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "stream",
+		key = "MasterTime",
+		getter = function(this, obj, key)
+			return this:GetInternalMasterTime()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetInternalMasterTime(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "stream",
+		key = "Volume",
+		getter = function(this, obj, key)
+			return this:GetInternalVolume()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetInternalVolume(value)
+		end,
+	})
+end
+
+function ENT:SetInternalStreamURL(url)
+	url = LIBString.TruncateStreamParameter(url)
+	self:SetDataContainerBufferParameter(1, url)
+end
+
+function ENT:GetInternalStreamURL()
+	return self:GetDataContainerParameter(1, true)
+end
+
+function ENT:SetInternalStreamName(name)
+	name = LIBString.TruncateStreamParameter(name)
+	self:SetDataContainerBufferParameter(2, name)
+end
+
+function ENT:GetInternalStreamName()
+	return self:GetDataContainerParameter(2, true)
+end
+
+function ENT:SetAnim(animation, frame, rate)
 	if not self.Animated or not self.AutomaticFrameAdvance then
 		-- This must be run once on entities that will be animated
 		self.Animated = true
 		self:SetAutomaticFrameAdvance(true)
 	end
 
-	self:ResetSequence( Animation or 0 )
-	self:SetCycle( Frame or 0 )
-	self:SetPlaybackRate( Rate or 1 )
+	self:ResetSequence(animation or 0)
+	self:SetCycle(frame or 0)
+	self:SetPlaybackRate(rate or 1)
 end
 
-function ENT:EmitSoundIfExist( name, ... )
+function ENT:EmitSoundIfExist(name, ...)
 	name = name or ""
-	if ( name == "" ) then
+	if name == "" then
 		return
 	end
 
-	self:EmitSound( name, ... )
+	self:EmitSound(name, ...)
 end
 
-function ENT:RegisterDupePose( name )
+function ENT:RegisterDupePose(name)
 	self.DupePoses = self.DupePoses or {}
 	self.DupePoses[name] = true
 end
@@ -86,7 +363,7 @@ function ENT:GetDupePoses()
 
 	local PoseParameter = {}
 	for name, value in pairs( self.DupePoses ) do
-		if ( not value ) then continue end
+		if not value then continue end
 		PoseParameter[name] = self:GetPoseParameter( name )
 	end
 
@@ -97,7 +374,7 @@ function ENT:SetDupePoses( PoseParameter )
 	PoseParameter = PoseParameter or {}
 
 	for name, value in pairs( PoseParameter ) do
-		if ( not value ) then continue end
+		if not value then continue end
 		self:SetPoseParameter( name, value )
 	end
 end
@@ -109,23 +386,27 @@ function ENT:AddObjToNwRegister(obj)
 end
 
 function ENT:GetOrCreateStream()
+	local stream = self.StreamObj
+
 	if not g_isLoaded then
-		if IsValid(self.StreamObj) then
-			self.StreamObj:Remove()
+		if IsValid(stream) then
+			stream:Remove()
 		end
 
 		self.StreamObj = nil
+		stream = nil
+
 		return nil
 	end
 
-	if IsValid(self.StreamObj) then
-		return self.StreamObj
+	if IsValid(stream) then
+		return stream
 	end
 
 	self.StreamObj = nil
 
-	local stream = StreamRadioLib.CreateOBJ("stream")
-	if not IsValid( stream ) then
+	stream = StreamRadioLib.CreateOBJ("stream")
+	if not IsValid(stream) then
 		return nil
 	end
 
@@ -186,7 +467,6 @@ function ENT:GetOrCreateStream()
 	end)
 
 	stream:SetName("stream")
-	stream:SetNWName("str")
 	stream:SetEntity(self)
 
 	self:AddObjToNwRegister(stream)
@@ -251,11 +531,13 @@ function ENT:StreamOnPlayModeChange()
 end
 
 function ENT:IsStreaming()
-	if not IsValid( self.StreamObj ) then
+	local stream = self.StreamObj
+
+	if not IsValid(stream) then
 		return false
 	end
 
-	if not IsValid( self.StreamObj:GetChannel() ) then
+	if not IsValid(stream:GetChannel()) then
 		return false
 	end
 
@@ -263,7 +545,9 @@ function ENT:IsStreaming()
 end
 
 function ENT:HasStream()
-	if not IsValid( self.StreamObj ) then
+	local stream = self.StreamObj
+
+	if not IsValid(stream) then
 		return false
 	end
 
@@ -392,6 +676,14 @@ function ENT:Initialize()
 		StreamRadioLib.RegisterRadio(self)
 	end
 
+	self._Old = self._Old or {}
+	self._DataContainerBuffer = self._DataContainerBuffer or {}
+
+	self._NetworkObjectMap = self._NetworkObjectMap or {}
+	self._NetworkObjectMapCallbacks = self._NetworkObjectMapCallbacks or {}
+
+	self:InitializeObjectNetworkMap()
+
 	self._3dstraemradio_classobjs_nw_register = {}
 
 	if SERVER then
@@ -400,10 +692,13 @@ function ENT:Initialize()
 
 	self:GetOrCreateStream()
 	self:CheckTransmitState()
+
+	self:SetDataContainerFromBufferNextTick()
+	self:HandleDataContainerUpdateNextTick()
 end
 
-function ENT:OnTakeDamage( dmg )
-	self:TakePhysicsDamage( dmg )
+function ENT:OnTakeDamage(dmg)
+	self:TakePhysicsDamage(dmg)
 end
 
 function ENT:OnReloaded()
@@ -495,7 +790,7 @@ function ENT:PostFakeRemove( )
 end
 
 function ENT:OnRemove()
-	local Stream = self.StreamObj
+	local stream = self.StreamObj
 	local creationID = self:GetCreationID()
 
 	local classobjs_data = self._3dstreamradio_classobjs_data
@@ -508,9 +803,9 @@ function ENT:OnRemove()
 			return
 		end
 
-		if IsValid(Stream) then
-			Stream:Remove()
-			Stream = nil
+		if IsValid(stream) then
+			stream:Remove()
+			stream = nil
 		end
 
 		if g_isLoaded then
@@ -530,14 +825,6 @@ function ENT:OnRemove()
 	end
 
 	BaseClass.OnRemove(self)
-end
-
-function ENT:NWOverflowKill()
-	self:SetNoDraw(true)
-
-	if SERVER then
-		self:Remove()
-	end
 end
 
 function ENT:NonDormantThink()
@@ -570,6 +857,16 @@ function ENT:FastThink()
 		if IsValid(stream) then
 			stream:Set3DPosition(pos, ang:Forward())
 		end
+	end
+
+	if SERVER and self._DataContainerBufferPull then
+		self:SetDataContainerFromBuffer()
+		self._DataContainerBufferPull = nil
+	end
+
+	if self._DataContainerUpdate then
+		self:HandleDataContainerUpdate()
+		self._DataContainerUpdate = nil
 	end
 end
 
@@ -632,19 +929,23 @@ end
 
 function ENT:StopStreamInternal()
 	if not SERVER then return end
-	if not IsValid(self.StreamObj) then return end
 
-	self.StreamObj:Stop()
-	self.StreamObj:SetURL("")
-	self.StreamObj:SetStreamName("")
+	local stream = self.StreamObj
+	if not IsValid(stream) then return end
+
+	stream:Stop()
+	stream:SetURL("")
+	stream:SetStreamName("")
 end
 
 function ENT:PlayStreamInternal(url, name)
 	if not SERVER then return end
-	if not IsValid(self.StreamObj) then return end
 
-	url = string.Trim(tostring(url or ""))
-	name = string.Trim(tostring(name or ""))
+	local stream = self.StreamObj
+	if not IsValid(stream) then return end
+
+	url = LIBString.TruncateStreamParameter(url)
+	name = LIBString.TruncateStreamParameter(name)
 
 	if url == "" then
 		self:StopStreamInternal()
@@ -655,10 +956,10 @@ function ENT:PlayStreamInternal(url, name)
 		name = url
 	end
 
-	self.StreamObj:RemoveChannel(true)
-	self.StreamObj:SetURL(url)
-	self.StreamObj:SetStreamName(name)
-	self.StreamObj:Play(true)
+	stream:RemoveChannel(true)
+	stream:SetURL(url)
+	stream:SetStreamName(name)
+	stream:Play(true)
 
 	self:OnPlayStreamInternal(url, name)
 end
@@ -675,24 +976,46 @@ function ENT:OnPlayStreamInternal(url, name)
 end
 
 function ENT:GetStreamURL()
-	if not IsValid(self.StreamObj) then return "" end
-	return self.StreamObj:GetURL()
+	local stream = self.StreamObj
+
+	if not IsValid(stream) then
+		return ""
+	end
+
+	return stream:GetURL()
 end
 
 function ENT:GetStreamName()
-	if not IsValid(self.StreamObj) then return "" end
-	return self.StreamObj:GetStreamName()
+	local stream = self.StreamObj
+
+	if not IsValid(stream) then
+		return ""
+	end
+
+	return stream:GetStreamName()
 end
 
 if SERVER then
-	function ENT:SetStreamURL(...)
-		if not IsValid(self.StreamObj) then return end
-		self.StreamObj:SetURL(...)
+	function ENT:SetStreamURL(url)
+		local stream = self.StreamObj
+
+		if not IsValid(stream) then
+			return
+		end
+
+		url = LIBString.TruncateStreamParameter(url)
+		stream:SetURL(url)
 	end
 
-	function ENT:SetStreamName(...)
-		if not IsValid(self.StreamObj) then return end
-		self.StreamObj:SetStreamName(...)
+	function ENT:SetStreamName(name)
+		local stream = self.StreamObj
+
+		if not IsValid(stream) then
+			return
+		end
+
+		name = LIBString.TruncateStreamParameter(name)
+		stream:SetStreamName(name)
 	end
 end
 
@@ -1004,9 +1327,15 @@ else
 		local PhysicsObjects = data.PhysicsObjects
 
 		data.StreamObj = nil
+
 		data._3dstreamradio_classobjs_data = nil
 		data._3dstraemradio_classobjs_nw_register = nil
-		data.StreamRadioDT = nil
+		data._NetworkObjectMap = nil
+		data._NetworkObjectMapCallbacks = nil
+		data._DataContainer = nil
+		data._DataContainerBuffer = nil
+		data._Old = nil
+
 		data.pl = nil
 		data.Owner = nil
 
@@ -1017,8 +1346,6 @@ else
 		data.OnDieFunctions = nil
 		data.PhysicsObjects = nil
 		data.EntityMods = nil
-
-		data.old = nil
 
 		if self.OnSetupCopyData then
 			self:OnSetupCopyData(data)
@@ -1130,19 +1457,23 @@ else
 	end
 
 	function ENT:PostClasssystemPaste(data)
-		if not IsValid(self.StreamObj) then
+		local stream = self.StreamObj
+
+		if not IsValid(stream) then
 			return
 		end
 
-		self.StreamObj:LoadFromDupe(data)
+		stream:LoadFromDupe(data)
 	end
 
 	function ENT:PreClasssystemCopy(data)
-		if not IsValid(self.StreamObj) then
+		local stream = self.StreamObj
+
+		if not IsValid(stream) then
 			return
 		end
 
-		self.StreamObj:LoadToDupe(data)
+		stream:LoadToDupe(data)
 	end
 
 	function ENT:OnSetupCopyData(data)

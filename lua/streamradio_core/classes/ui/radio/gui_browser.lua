@@ -22,7 +22,6 @@ function CLASS:Create()
 	self.HeaderPanel = self:AddPanelByClassname("shadow_panel", true)
 	self.HeaderPanel:SetSize(1, 30)
 	self.HeaderPanel:SetName("header")
-	self.HeaderPanel:SetNWName("hdr")
 	self.HeaderPanel:SetSkinIdentifyer("header")
 
 	self.HeaderPanelTextPre = self.HeaderPanel:AddPanelByClassname("label", true)
@@ -30,13 +29,11 @@ function CLASS:Create()
 	self.HeaderPanelTextPre:SetSize(1, 30)
 	self.HeaderPanelTextPre:SetAlign(TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	self.HeaderPanelTextPre:SetName("pretext")
-	self.HeaderPanelTextPre:SetNWName("ptxt")
 
 	self.HeaderPanelText = self.HeaderPanel:AddPanelByClassname("label", true)
 	self.HeaderPanelText:SetShorterAtEnd(false)
 	self.HeaderPanelText:SetAlign(TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	self.HeaderPanelText:SetName("text")
-	self.HeaderPanelText:SetNWName("txt")
 
 	self.HeaderPanel.SetTextColor = function(this, color)
 		if IsValid(self.HeaderPanelText) then
@@ -64,7 +61,6 @@ function CLASS:Create()
 	self.UpButton:SetIcon(g_mat_upbutton)
 	self.UpButton:SetSize(50, 50)
 	self.UpButton:SetName("backbutton")
-	self.UpButton:SetNWName("bk")
 	self.UpButton:SetSkinIdentifyer("sidebutton")
 	self.UpButton:SetTooltip(T("?radiogui.gui_browser.back.tooltip", "Go to parent directory"))
 
@@ -72,7 +68,6 @@ function CLASS:Create()
 	self.RefreshButton:SetIcon(g_mat_refresh)
 	self.RefreshButton:SetSize(50, 50)
 	self.RefreshButton:SetName("refreshbutton")
-	self.RefreshButton:SetNWName("rfsh")
 	self.RefreshButton:SetSkinIdentifyer("sidebutton")
 	self.RefreshButton:SetTooltip(T("?radiogui.gui_browser.refresh.tooltip", "Refresh view"))
 
@@ -80,7 +75,6 @@ function CLASS:Create()
 	self.ToolButton:SetIcon(g_mat_toolbutton)
 	self.ToolButton:SetSize(50, 50)
 	self.ToolButton:SetName("toolbutton")
-	self.ToolButton:SetNWName("tool")
 	self.ToolButton:SetSkinIdentifyer("sidebutton")
 	self.ToolButton:SetTooltip(T("?radiogui.gui_browser.toolgun.tooltip", "Play URL from Toolgun"))
 
@@ -88,26 +82,22 @@ function CLASS:Create()
 	self.WireButton:SetIcon(g_mat_wirebutton)
 	self.WireButton:SetSize(50, 50)
 	self.WireButton:SetName("wirebutton")
-	self.WireButton:SetNWName("wire")
 	self.WireButton:SetSkinIdentifyer("sidebutton")
 	self.WireButton:SetVisible(StreamRadioLib.Wire.HasWiremod())
 	self.WireButton:SetTooltip(T("?radiogui.gui_browser.wiremod.tooltip", "Play URL from Wiremod"))
 
 	self.ListFiles = self:AddPanelByClassname("radio/list_playlists", true)
 	self.ListFiles:SetName("list-playlists")
-	self.ListFiles:SetNWName("lstp")
 	self.ListFiles:Open()
 	self.ListFiles:SetSkinIdentifyer("list")
 
 	self.ListPlaylist = self:AddPanelByClassname("radio/list_playlistview", true)
 	self.ListPlaylist:SetName("list-playlistview")
-	self.ListPlaylist:SetNWName("lstpv")
 	self.ListPlaylist:Close()
 	self.ListPlaylist:SetSkinIdentifyer("list")
 
 	self.Errorbox = self:AddPanelByClassname("radio/gui_errorbox", true)
 	self.Errorbox:SetName("error")
-	self.Errorbox:SetNWName("err")
 	self.Errorbox:SetSkinIdentifyer("error")
 
 	if self.Errorbox.RetryButton then
@@ -174,7 +164,7 @@ function CLASS:Create()
 		end
 
 		self:Refresh()
-		self:SetNWBool(k, v)
+		self:SetNetworkValue(k, v)
 		self:UpdatePath()
 
 		self:ApplyNetworkVars()
@@ -518,11 +508,11 @@ function CLASS:ActivateNetworkedMode()
 	self.ListPlaylist:ActivateNetworkedMode()
 
 	if SERVER then
-		self:SetNWBool("PlaylistOpened", self.State.PlaylistOpened)
+		self:SetNetworkValue("PlaylistOpened", self.State.PlaylistOpened)
 		return
 	end
 
-	self:SetNWVarCallback("PlaylistOpened", "Bool", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("PlaylistOpened", function(this, nwkey, oldvar, newvar)
 		self.State.PlaylistOpened = newvar
 	end)
 end
@@ -530,7 +520,7 @@ end
 function CLASS:ApplyNetworkVarsInternal()
 	BASE.ApplyNetworkVarsInternal(self)
 
-	self.State.PlaylistOpened = self:GetNWBool("PlaylistOpened", false)
+	self.State.PlaylistOpened = self:GetNetworkValue("PlaylistOpened", false)
 end
 
 function CLASS:PreDupe()

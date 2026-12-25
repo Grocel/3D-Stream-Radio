@@ -5,7 +5,6 @@ if not istable(CLASS) then
 	return
 end
 
-local LIBNetwork = StreamRadioLib.Network
 local LIBError = StreamRadioLib.Error
 local LIBUtil = StreamRadioLib.Util
 local LIBError = StreamRadioLib.Error
@@ -25,7 +24,6 @@ function CLASS:Create()
 	self.HeaderPanel = self:AddPanelByClassname("shadow_panel", true)
 	self.HeaderPanel:SetSize(1, 40)
 	self.HeaderPanel:SetName("header")
-	self.HeaderPanel:SetNWName("hdr")
 	self.HeaderPanel:SetSkinIdentifyer("header")
 
 	self.HeaderText = self.HeaderPanel:CreateText("label_fade")
@@ -34,13 +32,11 @@ function CLASS:Create()
 	self.SpectrumPanel = self:AddPanelByClassname("radio/gui_player_spectrum", true)
 	self.SpectrumPanel:SetSize(1, 1)
 	self.SpectrumPanel:SetName("spectrum")
-	self.SpectrumPanel:SetNWName("spc")
 	self.SpectrumPanel:SetSkinIdentifyer("spectrum")
 
 	self.VolumePanel = self.SpectrumPanel:AddPanelByClassname("shadow_panel")
 	self.VolumePanel:SetSize(1, 60)
 	self.VolumePanel:SetName("volume")
-	self.VolumePanel:SetNWName("vol")
 	self.VolumePanel:SetSkinIdentifyer("volume")
 	self.VolumePanel:SetShadowWidth(0)
 	self.VolumePanel:SetColor(Color(128, 128, 128, 160))
@@ -50,7 +46,6 @@ function CLASS:Create()
 
 	self.VolumeBar = self.VolumePanel:AddPanelByClassname("progressbar", true)
 	self.VolumeBar:SetName("progressbar")
-	self.VolumeBar:SetNWName("bar")
 	self.VolumeBar:SetSkinIdentifyer("bar")
 	self.VolumeBar:SetAllowFractionEdit(true)
 	self.VolumeBar:SetShadowWidth(0)
@@ -73,7 +68,6 @@ function CLASS:Create()
 	self.ControlPanel = self:AddPanelByClassname("radio/gui_player_controls", true)
 	self.ControlPanel:SetSize(1, 1)
 	self.ControlPanel:SetName("controls")
-	self.ControlPanel:SetNWName("ctrl")
 	self.ControlPanel:SetSkinIdentifyer("controls")
 
 	self.ControlPanel.OnPlaylistBack = function()
@@ -91,7 +85,6 @@ function CLASS:Create()
 	if CLIENT then
 		self.Errorbox = self.SpectrumPanel:AddPanelByClassname("radio/gui_errorbox")
 		self.Errorbox:SetName("error")
-		self.Errorbox:SetNWName("err")
 		self.Errorbox:SetSkinIdentifyer("error")
 
 		self.Errorbox.OnRetry = function()
@@ -130,7 +123,6 @@ function CLASS:Create()
 
 	self.CloseButton = self:AddPanelByClassname("button", true)
 	self.CloseButton:SetName("backbutton")
-	self.CloseButton:SetNWName("bk")
 	self.CloseButton:SetSkinIdentifyer("button")
 	self.CloseButton:SetIcon(g_mat_closebutton)
 	self.CloseButton:SetAlign(TEXT_ALIGN_RIGHT)
@@ -176,14 +168,11 @@ function CLASS:Create()
 	end
 
 	if SERVER then
-		LIBNetwork.AddNetworkString("streamreset_on_sv")
-		LIBNetwork.AddNetworkString("streamreset_on_cl")
-
-		self:NetReceive("streamreset_on_sv", function(this, id, len, ply)
+		self:NetReceive("net_streamreset_on_sv", function(this, id, data, len, ply)
 			self:ResetStream()
 		end)
 	else
-		self:NetReceive("streamreset_on_cl", function(this, id, len, ply)
+		self:NetReceive("net_streamreset_on_cl", function(this, id, data, len, ply)
 			self:ResetStream(true)
 		end)
 	end
@@ -207,9 +196,9 @@ end
 function CLASS:ResetStream(nosend)
 	if not nosend then
 		if SERVER then
-			self:NetSend("streamreset_on_cl")
+			self:NetSend("net_streamreset_on_cl")
 		else
-			self:NetSend("streamreset_on_sv")
+			self:NetSend("net_streamreset_on_sv")
 			return
 		end
 	end

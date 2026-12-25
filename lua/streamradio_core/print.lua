@@ -167,8 +167,9 @@ function LIB.Log(ply, format, ...)
 	end
 
 	Msg(" ")
+	Msg(msgstring)
 
-	MsgN(msgstring)
+	MsgN("")
 end
 
 local g_oldfloat = 0

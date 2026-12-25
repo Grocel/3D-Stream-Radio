@@ -311,7 +311,7 @@ function ENT:RemoveGui()
 	end
 end
 
-function ENT:SetupGui(callback)
+function ENT:SetupGui()
 	if not IsValid(self.GUI) then
 		self.GUI = StreamRadioLib.CreateOBJ("gui_controller")
 	end
@@ -319,7 +319,6 @@ function ENT:SetupGui(callback)
 	local GUI = self.GUI
 
 	GUI:SetName("gui")
-	GUI:SetNWName("g")
 	GUI:SetEntity(self)
 	GUI:ActivateNetworkedMode()
 
@@ -337,8 +336,8 @@ function ENT:SetupGui(callback)
 
 	GUI_Main:SetPos(0, 0)
 	GUI_Main:SetName("main")
-	GUI_Main:SetNWName("m")
 	GUI_Main:SetSkinIdentifyer("main")
+	GUI_Main:ActivateNetworkedMode()
 	GUI_Main:SetStream(self.StreamObj)
 	GUI_Main:SetHasPlaylist(self:GetHasPlaylist())
 
@@ -615,12 +614,11 @@ function ENT:Control(ply, trace, pressed, userEntity)
 end
 
 function ENT:SetupDataTables()
-	if not g_isLoaded then return end
 	BaseClass.SetupDataTables(self)
 
-	self:AddDTNetworkVar( "Bool", "HasPlaylist" )
+	self:NetworkVar("Bool", "HasPlaylist")
 
-	self:AddDTNetworkVar( "Bool", "DisableDisplay", {
+	self:NetworkVar("Bool", "DisableDisplay", {
 		KeyName = "DisableDisplay",
 		Edit = {
 			category = "GUI",
@@ -630,7 +628,7 @@ function ENT:SetupDataTables()
 		}
 	})
 
-	self:AddDTNetworkVar( "Bool", "DisableInput", {
+	self:NetworkVar("Bool", "DisableInput", {
 		KeyName = "DisableInput",
 		Edit = {
 			category = "GUI",
@@ -640,7 +638,7 @@ function ENT:SetupDataTables()
 		}
 	})
 
-	self:AddDTNetworkVar( "Bool", "DisableSpectrum", {
+	self:NetworkVar("Bool", "DisableSpectrum", {
 		KeyName = "DisableSpectrum",
 		Edit = {
 			category = "GUI",
@@ -650,7 +648,7 @@ function ENT:SetupDataTables()
 		}
 	})
 
-	self:AddDTNetworkVar( "Bool", "EnableDebug", {
+	self:NetworkVar("Bool", "EnableDebug", {
 		KeyName = "EnableDebug",
 		Edit = {
 			category = "GUI",
@@ -660,24 +658,345 @@ function ENT:SetupDataTables()
 		}
 	})
 
-	self:SetDTVarCallback("EnableDebug", function(this, name, oldv, newv)
-		if not IsValid(self.GUI) then return end
-		self.GUI:SetDebug(newv)
+	self:NetworkVar("Bool", "GuiPlayerOpened")
+	self:NetworkVar("Bool", "GuiPlaylistOpened")
+	self:NetworkVar("Bool", "GuiPlaylistsViewError")
+
+	self:NetworkVar("Int", "GuiPlaylistsListSize")
+	self:NetworkVar("Int", "GuiPlaylistsScrollbar")
+	self:NetworkVar("Int", "GuiPlaylistsViewListSize")
+	self:NetworkVar("Int", "GuiPlaylistsViewPathType")
+	self:NetworkVar("Int", "GuiPlaylistsViewScrollbar")
+	self:NetworkVar("Int", "GuiSeekBar")
+	self:NetworkVar("Int", "GuiVolumeBar")
+
+	self:NetworkVarNotify("EnableDebug", function(this, name, oldv, newv)
+		if not IsValid(this.GUI) then return end
+		this.GUI:SetDebug(newv)
 	end)
 
-	self:SetDTVarCallback("HasPlaylist", function(this, name, oldv, newv)
-		if not IsValid(self.GUI_Main) then return end
-		self.GUI_Main:SetHasPlaylist(newv)
+	self:NetworkVarNotify("HasPlaylist", function(this, name, oldv, newv)
+		if not IsValid(this.GUI_Main) then return end
+		this.GUI_Main:SetHasPlaylist(newv)
 	end)
 
 	if CLIENT then
-		self:SetDTVarCallback("DisableDisplay", function(this, name, oldv, newv)
+		self:NetworkVarNotify("DisableDisplay", function(this, name, oldv, newv)
 			if newv then
-				self:RemoveGui()
+				this:RemoveGui()
 			end
 		end)
 	end
+
+	self:NetworkVarNotify("GuiPlayerOpened", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main", "PlayerOpened", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiPlaylistOpened", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/browser", "PlaylistOpened", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiPlaylistsListSize", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/browser/list-playlists", "ListSize", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiPlaylistsScrollbar", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/browser/list-playlists/scrollbar", "Scroll", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiPlaylistsViewError", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/browser/list-playlistview", "Error", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiPlaylistsViewListSize", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/browser/list-playlistview", "ListSize", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiPlaylistsViewPathType", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/browser/list-playlistview", "PathType", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiPlaylistsViewScrollbar", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/browser/list-playlistview/scrollbar", "Scroll", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiSeekBar", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/player/controls/progressbar", "Progress", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("GuiVolumeBar", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("gui/main/player/spectrum/volume/progressbar", "Progress", oldv, newv)
+	end)
 end
+
+function ENT:InitializeObjectNetworkMap()
+	BaseClass.InitializeObjectNetworkMap(self)
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/skin",
+		key = "Hash",
+		getter = function(this, obj, key)
+			return self:GetGuiSkinHash()
+		end,
+		setter = function(this, obj, key, value)
+			self:SetGuiSkinHash(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main",
+		key = "PlayerOpened",
+		getter = function(this, obj, key)
+			return this:GetGuiPlayerOpened()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiPlayerOpened(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser",
+		key = "PlaylistOpened",
+		getter = function(this, obj, key)
+			return this:GetGuiPlaylistOpened()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiPlaylistOpened(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlists",
+		key = "Hash",
+		getter = function(this, obj, key)
+			return self:GetGuiPlaylistsHash()
+		end,
+		setter = function(this, obj, key, value)
+			self:SetGuiPlaylistsHash(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlists",
+		key = "Path",
+		getter = function(this, obj, key)
+			return self:GetGuiPlaylistsPath()
+		end,
+		setter = function(this, obj, key, value)
+			self:SetGuiPlaylistsPath(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlists",
+		key = "ListSize",
+		getter = function(this, obj, key)
+			return this:GetGuiPlaylistsListSize()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiPlaylistsListSize(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlists/scrollbar",
+		key = "Scroll",
+		getter = function(this, obj, key)
+			return this:GetGuiPlaylistsScrollbar()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiPlaylistsScrollbar(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlistview",
+		key = "Error",
+		getter = function(this, obj, key)
+			return this:GetGuiPlaylistsViewError()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiPlaylistsViewError(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlistview",
+		key = "Hash",
+		getter = function(this, obj, key)
+			return self:GetGuiPlaylistsViewHash()
+		end,
+		setter = function(this, obj, key, value)
+			self:SetGuiPlaylistsViewHash(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlistview",
+		key = "ListSize",
+		getter = function(this, obj, key)
+			return this:GetGuiPlaylistsViewListSize()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiPlaylistsViewListSize(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlistview",
+		key = "Path",
+		getter = function(this, obj, key)
+			return self:GetGuiPlaylistsViewPath()
+		end,
+		setter = function(this, obj, key, value)
+			self:SetGuiPlaylistsViewPath(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlistview",
+		key = "PathType",
+		getter = function(this, obj, key)
+			return this:GetGuiPlaylistsViewPathType()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiPlaylistsViewPathType(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/browser/list-playlistview/scrollbar",
+		key = "Scroll",
+		getter = function(this, obj, key)
+			return this:GetGuiPlaylistsViewScrollbar()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiPlaylistsViewScrollbar(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/player/controls/progressbar",
+		key = "Progress",
+		getter = function(this, obj, key)
+			return this:GetGuiSeekBar()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiSeekBar(value)
+		end,
+	})
+
+	self:AddObjectNetworkHandler({
+		obj = "gui/main/player/spectrum/volume/progressbar",
+		key = "Progress",
+		getter = function(this, obj, key)
+			return this:GetGuiVolumeBar()
+		end,
+		setter = function(this, obj, key, value)
+			this:SetGuiVolumeBar(value)
+		end,
+	})
+end
+
+function ENT:OnDataContainerUpdate()
+	BaseClass.OnDataContainerUpdate(self)
+
+	local oldContainer = self._Old.DataContainer
+
+	local guiSkinHash = self:GetGuiSkinHash()
+	local guiPlaylistsHash = self:GetGuiPlaylistsHash()
+	local guiPlaylistsPath = self:GetGuiPlaylistsPath()
+	local guiPlaylistsViewHash = self:GetGuiPlaylistsViewHash()
+	local guiPlaylistsViewPath = self:GetGuiPlaylistsViewPath()
+
+	local oldGuiSkinHash = oldContainer["guiSkinHash"]
+	local oldGuiPlaylistsHash = oldContainer["guiPlaylistsHash"]
+	local oldGuiPlaylistsPath = oldContainer["guiPlaylistsPath"]
+	local oldGuiPlaylistsViewHash = oldContainer["guiPlaylistsViewHash"]
+	local oldGuiPlaylistsViewPath = oldContainer["guiPlaylistsViewPath"]
+
+	if oldGuiSkinHash ~= guiSkinHash then
+		self:CallNetworkValueCallbackForObject("gui/skin", "Hash", oldGuiSkinHash, guiSkinHash)
+	end
+
+	if oldGuiPlaylistsHash ~= guiPlaylistsHash then
+		self:CallNetworkValueCallbackForObject("gui/main/browser/list-playlists", "Hash", oldGuiPlaylistsHash, guiPlaylistsHash)
+	end
+
+	if oldGuiPlaylistsPath ~= guiPlaylistsPath then
+		self:CallNetworkValueCallbackForObject("gui/main/browser/list-playlists", "Path", oldGuiPlaylistsPath, guiPlaylistsPath)
+	end
+
+	if oldGuiPlaylistsViewHash ~= guiPlaylistsViewHash then
+		self:CallNetworkValueCallbackForObject("gui/main/browser/list-playlistview", "Hash", oldGuiPlaylistsViewHash, guiPlaylistsViewHash)
+	end
+
+	if oldGuiPlaylistsViewPath ~= guiPlaylistsViewPath then
+		self:CallNetworkValueCallbackForObject("gui/main/browser/list-playlistview", "Path", oldGuiPlaylistsViewPath, guiPlaylistsViewPath)
+	end
+
+	oldContainer["guiSkinHash"] = guiSkinHash
+	oldContainer["guiPlaylistsHash"] = guiPlaylistsHash
+	oldContainer["guiPlaylistsPath"] = guiPlaylistsPath
+	oldContainer["guiPlaylistsViewHash"] = guiPlaylistsViewHash
+	oldContainer["guiPlaylistsViewPath"] = guiPlaylistsViewPath
+end
+
+function ENT:SetGuiSkinHash(value)
+	value = tostring(value or "")
+	value = string.sub(value, 1, 128)
+
+	self:SetDataContainerBufferParameter(3, value)
+end
+
+function ENT:GetGuiSkinHash()
+	return self:GetDataContainerParameter(3, true)
+end
+
+function ENT:SetGuiPlaylistsHash(value)
+	value = tostring(value or "")
+	value = string.sub(value, 1, 128)
+
+	self:SetDataContainerBufferParameter(4, value)
+end
+
+function ENT:GetGuiPlaylistsHash()
+	return self:GetDataContainerParameter(4, true)
+end
+
+function ENT:SetGuiPlaylistsPath(value)
+	value = tostring(value or "")
+	value = string.sub(value, 1, 300)
+
+	self:SetDataContainerBufferParameter(5, value)
+end
+
+function ENT:GetGuiPlaylistsPath()
+	return self:GetDataContainerParameter(5, true)
+end
+
+function ENT:SetGuiPlaylistsViewHash(value)
+	value = tostring(value or "")
+	value = string.sub(value, 1, 128)
+
+	self:SetDataContainerBufferParameter(6, value)
+end
+
+function ENT:GetGuiPlaylistsViewHash()
+	return self:GetDataContainerParameter(6, true)
+end
+
+function ENT:SetGuiPlaylistsViewPath(value)
+	value = tostring(value or "")
+	value = string.sub(value, 1, 300)
+
+	self:SetDataContainerBufferParameter(7, value)
+end
+
+function ENT:GetGuiPlaylistsViewPath()
+	return self:GetDataContainerParameter(7, true)
+end
+
 
 function ENT:AddItemToPlaylist(newItem)
 	if CLIENT then return end

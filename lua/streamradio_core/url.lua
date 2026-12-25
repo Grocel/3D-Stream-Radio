@@ -167,13 +167,7 @@ local function SanitizeUrlInternal(url)
 		return ""
 	end
 
-	url = string.Replace(url, "\n", "")
-	url = string.Replace(url, "\r", "")
-	url = string.Replace(url, "\t", "")
-	url = string.Replace(url, "\b", "")
-	url = string.Replace(url, "\v", "")
-
-	url = string.Trim(url)
+	LIBString.TruncateStreamParameter(url)
 
 	return url
 end
@@ -210,7 +204,7 @@ function LIB.SanitizeOnlineUrl(url)
 	url = LIBNetURL.normalize(url)
 	url = tostring(url)
 
-	url = string.sub(url, 0, StreamRadioLib.STREAM_URL_MAX_LEN_ONLINE)
+	url = string.sub(url, 1, StreamRadioLib.STREAM_URL_MAX_LEN_ONLINE)
 	url = string.Trim(url)
 
 	g_sanitizeOnlineUrlCache:Set(cacheId, url)
@@ -253,7 +247,7 @@ function LIB.SanitizeOfflineUrl(url)
 		url = ConcatProtocolAndPath(protocol, protocolPath)
 	end
 
-	url = string.sub(url, 0, StreamRadioLib.STREAM_URL_MAX_LEN_OFFLINE)
+	url = string.sub(url, 1, StreamRadioLib.STREAM_URL_MAX_LEN_OFFLINE)
 	url = string.Trim(url)
 
 	g_sanitizeOfflineUrlCache:Set(cacheId, url)

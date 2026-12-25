@@ -19,13 +19,13 @@ ENT.Sounds_Tune = Sound("buttons/lightswitch2.wav")
 ENT.Sounds_Noise = Sound("stream_radio/noise.wav")
 ENT.Sounds_Use = Sound("common/wpn_select.wav")
 
-function ENT:SetupDataTables( )
-	if not g_isLoaded then return end
+function ENT:SetupDataTables()
 	BaseClass.SetupDataTables(self)
 
-	self:AddDTNetworkVar("Bool", "WireMode")
-	self:AddDTNetworkVar("Bool", "ToolMode")
-	self:AddDTNetworkVar("Entity", "MasterRadio")
+	self:NetworkVar("Bool", "WireMode")
+
+	self:NetworkVar("Bool", "WireMode")
+	self:NetworkVar("Bool", "ToolMode")
 
 	local adv_wire = nil
 
@@ -41,9 +41,9 @@ function ENT:SetupDataTables( )
 		}
 	end
 
-	self:AddDTNetworkVar("Bool", "DisableAdvancedOutputs", adv_wire)
+	self:NetworkVar("Bool", "DisableAdvancedOutputs", adv_wire)
 
-	self:AddDTNetworkVar("Bool", "SVMute", {
+	self:NetworkVar("Bool", "SVMute", {
 		KeyName = "SVMute",
 		Edit = {
 			category = "Volume",
@@ -53,7 +53,7 @@ function ENT:SetupDataTables( )
 		}
 	})
 
-	self:AddDTNetworkVar("Float", "Volume", {
+	self:NetworkVar("Float", "Volume", {
 		KeyName = "Volume",
 		Edit = {
 			category = "Volume",
@@ -65,7 +65,7 @@ function ENT:SetupDataTables( )
 		}
 	})
 
-	self:AddDTNetworkVar("Int", "Radius", {
+	self:NetworkVar("Int", "Radius", {
 		KeyName = "Radius",
 		Edit = {
 			category = "World Sound",
@@ -77,7 +77,7 @@ function ENT:SetupDataTables( )
 		}
 	})
 
-	self:AddDTNetworkVar("Bool", "Sound3D", {
+	self:NetworkVar("Bool", "Sound3D", {
 		KeyName = "Sound3D",
 		Edit = {
 			category = "World Sound",
@@ -87,7 +87,7 @@ function ENT:SetupDataTables( )
 		}
 	})
 
-	self:AddDTNetworkVar("Bool", "Loop", {
+	self:NetworkVar("Bool", "Loop", {
 		KeyName = "Loop",
 		Edit = {
 			category = "Loop",
@@ -97,7 +97,7 @@ function ENT:SetupDataTables( )
 		}
 	})
 
-	self:AddDTNetworkVar( "Bool", "PlaylistLoop", {
+	self:NetworkVar( "Bool", "PlaylistLoop", {
 		KeyName = "PlaylistLoop",
 		Edit = {
 			category = "Loop",
@@ -107,7 +107,7 @@ function ENT:SetupDataTables( )
 		}
 	})
 
-	self:AddDTNetworkVar("Bool", "CLMute", {
+	self:NetworkVar("Bool", "CLMute", {
 		KeyName = "CLMute",
 		Edit = {
 			category = "Volume",
@@ -117,7 +117,7 @@ function ENT:SetupDataTables( )
 		}
 	})
 
-	self:AddDTNetworkVar("Float", "CLVolume", {
+	self:NetworkVar("Float", "CLVolume", {
 		KeyName = "CLVolume",
 		Edit = {
 			category = "Volume",
@@ -128,6 +128,9 @@ function ENT:SetupDataTables( )
 			max = 1,
 		}
 	})
+
+	self:NetworkVar("Int", "MasterRadioId")
+	self:NetworkVar("Int", "SuperMasterRadioId")
 
 	self._radio_EditValue = self._radio_EditValue or self.EditValue
 	self.EditValue = function(this, variable, value)
@@ -158,20 +161,32 @@ function ENT:SetupDataTables( )
 		return this:_radio_EditValue(variable, value)
 	end
 
-	self:SetDTVarCallback("Loop", function(this, name, oldv, newv)
+	self:NetworkVarNotify("Loop", function(this, name, oldv, newv)
 		if newv and SERVER then
-			self:SetPlaylistLoop(false)
+			this:SetPlaylistLoop(false)
 		end
 
-		self:MarkForUpdatePlaybackLoopMode()
+		this:MarkForUpdatePlaybackLoopMode()
 	end)
 
-	self:SetDTVarCallback("PlaylistLoop", function(this, name, oldv, newv)
+	self:NetworkVarNotify("PlaylistLoop", function(this, name, oldv, newv)
 		if newv and SERVER then
-			self:SetLoop(false)
+			this:SetLoop(false)
 		end
 
-		self:MarkForUpdatePlaybackLoopMode()
+		this:MarkForUpdatePlaybackLoopMode()
+	end)
+
+	self:NetworkVarNotify("Volume", function(this, name, oldv, newv)
+		this:CallNetworkValueCallbackForObject("stream", "Volume", oldv, newv)
+	end)
+
+	self:NetworkVarNotify("MasterRadioId", function(this, name, oldv, newv)
+		this:HandleMasterRadioChange()
+	end)
+
+	self:NetworkVarNotify("SuperMasterRadioId", function(this, name, oldv, newv)
+		this:HandleSuperMasterRadioChange()
 	end)
 end
 
@@ -226,192 +241,392 @@ function ENT:OnUpdatePlaybackLoopMode(loopMode)
 	-- Override me
 end
 
-function ENT:GetMasterRadioRecursive()
-	if not g_isLoaded then
-		self._supermasterradio = nil
+function ENT:GetMasterRadio()
+	local master = self._MasterRadio
+
+	if not IsValid(master) then
 		return nil
 	end
 
-	if IsValid(self._supermasterradio) and self._supermasterradio.__IsRadio and IsValid(self._supermasterradio.StreamObj) then
-		return self._supermasterradio
-	end
-
-	self._supermasterradio = nil
-
-	local nodouble = {}
-	local function recursive(radio, count)
-		if nodouble[radio] then return nil end
-		nodouble[radio] = true
-
-		if count <= 0 then
-			return nil
-		end
-
-		local masterradio = radio:GetMasterRadio()
-		if not IsValid(masterradio) then return radio end
-		if not masterradio.__IsRadio then return radio end
-		if not IsValid(masterradio.StreamObj) then return radio end
-
-		return recursive(masterradio, count - 1)
-	end
-
-	local supermasterradio = recursive(self, 10)
-	if supermasterradio == self then return nil end
-
-	if not IsValid(supermasterradio) then return nil end
-	if not supermasterradio.__IsRadio then return nil end
-	if not IsValid(supermasterradio.StreamObj) then return nil end
-
-	self._supermasterradio = supermasterradio
-	return supermasterradio
+	return master
 end
 
-function ENT:GetSlaveRadios()
-	local mr = self:GetMasterRadioRecursive()
-	if mr then
-		self.slavesradios = nil
+function ENT:SetMasterRadio(ent)
+	if CLIENT then
+		return
 	end
 
-	self.slavesradios = self.slavesradios or {}
+	local id = 0
 
-	for slave, v in pairs(self.slavesradios) do
-		if not IsValid(slave) then
-			self.slavesradios[slave] = nil
+	if IsValid(ent) and ent.__IsRadio and ent ~= self then
+		id = ent:EntIndex()
+	end
+
+	self:SetMasterRadioId(id)
+end
+
+function ENT:GetSuperMasterRadio()
+	local master = self._SuperMasterRadio
+
+	if not IsValid(master) then
+		return nil
+	end
+
+	return master
+end
+
+function ENT:SetSuperMasterRadio(ent)
+	if CLIENT then
+		return
+	end
+
+	local id = 0
+
+	if IsValid(ent) and ent.__IsRadio and ent ~= self then
+		id = ent:EntIndex()
+	end
+
+	self:SetSuperMasterRadioId(id)
+end
+
+function ENT:PropagateMasterRadioChangeToConnected(oldMaster, newMaster)
+	local requests = {}
+
+	for i, v in ipairs(self:GetConnectedRadios()) do
+		requests[v] = v
+	end
+
+	requests[self] = self
+
+	if IsValid(oldMaster) then
+		for i, v in ipairs(oldMaster:GetConnectedRadios()) do
+			requests[v] = v
+		end
+
+		requests[oldMaster] = oldMaster
+	end
+
+	if IsValid(newMaster) then
+		for i, v in ipairs(newMaster:GetConnectedRadios()) do
+			requests[v] = v
+		end
+
+		requests[newMaster] = newMaster
+	end
+
+	for _, v in pairs(requests) do
+		if not IsValid(v) then
 			continue
 		end
 
-		if not slave.__IsRadio then
-			self.slavesradios[slave] = nil
-			continue
-		end
+		v:RequestDeploySuperMasterRadio()
+		v:RequestDeployConnectedRadios()
+	end
 
-		if not IsValid(slave.StreamObj) then
-			self.slavesradios[slave] = nil
-			continue
-		end
+	self:DeploySuperMasterRadio()
+	self:RequestDeployConnectedRadios()
+end
 
-		if slave == self then
-			self.slavesradios[slave] = nil
-			continue
-		end
+function ENT:OnMasterRadioChangeInternal(oldMaster, newMaster)
+	if SERVER then
+		self:PropagateMasterRadioChangeToConnected(oldMaster, newMaster)
+	end
 
-		local slavemasterradio = slave:GetMasterRadioRecursive()
-		if slavemasterradio ~= self then
-			self.slavesradios[slave] = nil
-			continue
+	self:OnMasterRadioChange(oldMaster, newMaster)
+end
+
+function ENT:OnSuperMasterRadioChangeInternal(oldMaster, newMaster)
+	if SERVER then
+		self:PropagateMasterRadioChangeToConnected(oldMaster, newMaster)
+	end
+
+	local hasNewMaster = false
+
+	if IsValid(newMaster) then
+		hasNewMaster = true
+	end
+
+	self._MasterChanged = true
+
+	local GUI_Main = self.GUI_Main
+	if IsValid(GUI_Main) then
+		GUI_Main:SetSyncMode(hasNewMaster)
+	end
+
+	self:StopStreamInternal()
+	self:OnSuperMasterRadioChange(oldMaster, newMaster)
+end
+
+function ENT:OnMasterRadioChange(oldMaster, newMaster)
+	-- override me
+end
+
+function ENT:OnSuperMasterRadioChange(oldMaster, newMaster)
+	-- override me
+end
+
+function ENT:HandleMasterRadioChange()
+	local id = self:GetMasterRadioId() or 0
+	local ent = nil
+
+	if id > 0 then
+		ent = ents.GetByIndex(id)
+
+		if not IsValid(ent) or not ent.__IsRadio or ent == self then
+			ent = nil
 		end
 	end
 
-	return self.slavesradios
+	local oldEnt = self._MasterRadio
+	self._MasterRadio = ent
+
+	if oldEnt ~= ent then
+		self:OnMasterRadioChangeInternal(oldEnt, ent)
+	end
+end
+
+function ENT:HandleSuperMasterRadioChange()
+	local id = self:GetSuperMasterRadioId() or 0
+	local ent = nil
+
+	if id > 0 then
+		ent = ents.GetByIndex(id)
+
+		if not IsValid(ent) or not ent.__IsRadio or ent == self then
+			ent = nil
+		end
+	end
+
+	local oldEnt = self._SuperMasterRadio
+	self._SuperMasterRadio = ent
+
+	if oldEnt ~= ent then
+		self:OnSuperMasterRadioChangeInternal(oldEnt, ent)
+	end
+end
+
+local function FindOldestEntity(entList)
+	local oldestEnt = nil
+	local oldestTime = nil
+	local oldestID = nil
+
+	for _, ent in pairs(entList) do
+		local creationTime = ent:GetCreationTime()
+		local creationID = ent:GetCreationID()
+
+		if not oldestTime or not oldestID or creationTime < oldestTime or (creationTime == oldestTime and creationID < oldestID) then
+			oldestTime = creationTime
+			oldestID = creationID
+			oldestEnt = ent
+		end
+	end
+
+	return oldestEnt
+end
+
+function ENT:CalcSuperMasterRadio()
+	local curMaster = self
+
+	local noDouble = {}
+	local maxDepth = 128
+	local useOldest = false
+
+	for i = 0, maxDepth do
+		if i >= maxDepth then
+			useOldest = true
+			break
+		end
+
+		if noDouble[curMaster] then
+			useOldest = true
+			break
+		end
+
+		noDouble[curMaster] = curMaster
+
+		local nextMaster = curMaster:GetMasterRadio()
+
+		if not nextMaster then
+			break
+		end
+
+		if not nextMaster.__IsRadio then
+			break
+		end
+
+		if nextMaster == curMaster then
+			break
+		end
+
+		curMaster = nextMaster
+	end
+
+	if useOldest then
+		curMaster = FindOldestEntity(noDouble)
+	end
+
+	if not curMaster then
+		return nil
+	end
+
+	if not curMaster.__IsRadio then
+		return nil
+	end
+
+	if curMaster == self then
+		return nil
+	end
+
+	return curMaster
+end
+
+function ENT:DeploySuperMasterRadio()
+	self._DeploySuperMasterRadio = nil
+
+	local master = self:CalcSuperMasterRadio()
+	self:SetSuperMasterRadio(master)
+end
+
+function ENT:RequestDeployConnectedRadios()
+	self._DeployConnectedRadios = true
+end
+
+function ENT:RequestDeploySuperMasterRadio()
+	self._DeploySuperMasterRadio = true
+end
+
+function ENT:GetConnectedRadios()
+	local master = self:GetSuperMasterRadio()
+
+	if master then
+		return master._ConnectedRadios or {}
+	end
+
+	return self._ConnectedRadios or {}
+end
+
+function ENT:SetConnectedRadios(connectedRadios)
+	self._DeployConnectedRadios = nil
+
+	local tmp = {}
+	self._ConnectedRadios = tmp
+
+	local master = self:GetSuperMasterRadio() or self
+
+	for _, v in pairs(connectedRadios) do
+		if v == master then
+			continue
+		end
+
+		tmp[#tmp + 1] = v
+	end
 end
 
 function ENT:IsMutedForPlayer(ply)
 	local muted = BaseClass.IsMutedForPlayer(self, ply)
-	if not muted then return false end
 
-	local slaves = self:GetSlaveRadios()
+	if not muted then
+		return false
+	end
 
-	for slave, v in pairs(slaves) do
-		if not IsValid(slave) then continue end
-		if not slave:IsMutedForPlayer(ply) then return false end
+	local connectedRadios = self:GetConnectedRadios()
+
+	for i, v in ipairs(connectedRadios) do
+		if not IsValid(v) then
+			continue
+		end
+
+		if not v:IsMutedForPlayer(ply) then
+			return false
+		end
 	end
 
 	return true
 end
 
 function ENT:OnGUIShowCheck(ply)
-	local masterradio = self:GetMasterRadioRecursive()
-	if not masterradio then return true end
+	local master = self:GetSuperMasterRadio()
+	if not master then
+		return true
+	end
 
-	local master_st = masterradio.StreamObj
+	local masterStreamObj = master.StreamObj
 
-	if master_st:HasError() then return true end
-	if not master_st:IsStopMode() then return true end
-	if master_st:GetURL() ~= "" then return true end
+	if masterStreamObj:HasError() then return true end
+	if not masterStreamObj:IsStopMode() then return true end
+	if masterStreamObj:GetURL() ~= "" then return true end
 
-	if master_st:IsRunning() then return true end
+	if masterStreamObj:IsRunning() then return true end
 
 	return false
 end
 
 function ENT:OnGUIInteractionCheck(ply, trace, userEntity)
-	local masterradio = self:GetMasterRadioRecursive()
-	if not masterradio then return true end
+	local master = self:GetSuperMasterRadio()
+	if not master then return true end
 
-	local master_st = masterradio.StreamObj
+	local masterStreamObj = master.StreamObj
 
-	if master_st:HasError() then return true end
-	if not master_st:IsStopMode() then return true end
-	if master_st:GetURL() ~= "" then return true end
+	if masterStreamObj:HasError() then return true end
+	if not masterStreamObj:IsStopMode() then return true end
+	if masterStreamObj:GetURL() ~= "" then return true end
 
-	if master_st:IsRunning() then return true end
+	if masterStreamObj:IsRunning() then return true end
 
 	return false
 end
 
+function ENT:MasterRadioThink()
+	self:HandleMasterRadioChange()
+	self:HandleSuperMasterRadioChange()
+end
+
 function ENT:MasterRadioSyncThink()
-	if not self.old then return end
+	local master = self:GetSuperMasterRadio()
+	if not IsValid(master) then
+		return
+	end
+
+	local streamObj = self.StreamObj
+	if not IsValid(streamObj) then
+		return
+	end
+
+	local masterStreamObj = master.StreamObj
+	if not IsValid(masterStreamObj) then
+		return
+	end
+
+	self:SetPlaybackLoopMode(master:GetPlaybackLoopMode())
+
+	local changed = false
+
+	if self._MasterChanged then
+		changed = true
+	end
+
+	self._MasterChanged = nil
+
+	local name = masterStreamObj:GetStreamName()
+	local url = masterStreamObj:GetURL()
+	local playingstate = masterStreamObj:GetPlayingState()
+
+	if name ~= streamObj:GetStreamName() then
+		streamObj:SetStreamName(name)
+		changed = true
+	end
+
+	if url ~= streamObj:GetURL() or changed then
+		streamObj:SetURL(url)
+		streamObj:Update()
+		changed = true
+	end
+
+	streamObj:SetPlayingState(playingstate)
 
 	local GUI_Main = self.GUI_Main
-	local masterradio = self:GetMasterRadioRecursive()
-	local oldmasterradio = self.old.masterradio
-	local statechange = false
 
-	if masterradio ~= oldmasterradio then
-		statechange = true
-
-		if not masterradio then
-			if IsValid(GUI_Main) then
-				GUI_Main:SetSyncMode(false)
-			end
-		end
-
-		if self.StopStreamInternal then
-			self:StopStreamInternal()
-		end
-
-		if IsValid(oldmasterradio) and oldmasterradio.slavesradios then
-			oldmasterradio.slavesradios[self] = nil
-		end
-
-		if IsValid(masterradio) and masterradio.slavesradios then
-			masterradio.slavesradios[self] = true
-		end
-
-		if self.OnMasterradioChange then
-			self:OnMasterradioChange(masterradio, oldmasterradio)
-		end
-	end
-
-	self.old.masterradio = masterradio
-	if not masterradio then return end
-
-	local this_st = self.StreamObj
-	if not IsValid(this_st) then return end
-
-	local master_st = masterradio.StreamObj
-	if not IsValid(master_st) then return end
-
-	self:SetPlaybackLoopMode(masterradio:GetPlaybackLoopMode())
-
-	local name = master_st:GetStreamName()
-	local url = master_st:GetURL()
-	local playingstate = master_st:GetPlayingState()
-
-	if name ~= this_st:GetStreamName() then
-		this_st:SetStreamName(name)
-		statechange = true
-	end
-
-	if url ~= this_st:GetURL() or statechange then
-		this_st:SetURL(url)
-		this_st:Update()
-		statechange = true
-	end
-
-	this_st:SetPlayingState(playingstate)
-
-	if statechange and IsValid(GUI_Main) then
+	if changed and IsValid(GUI_Main) then
 		GUI_Main:SetSyncMode(true)
 
 		GUI_Main:EnablePlaylist(false)
@@ -419,11 +634,11 @@ function ENT:MasterRadioSyncThink()
 	end
 
 	if SERVER then
-		if statechange then
+		if changed then
 			self._lastMasterTime = nil
 		end
 
-		local targettime = master_st:GetMasterTime()
+		local targettime = masterStreamObj:GetMasterTime()
 		local tickInterval = engine.TickInterval()
 
 		local lastTargetTime = self._lastMasterTime;
@@ -438,10 +653,10 @@ function ENT:MasterRadioSyncThink()
 		local maxMasterDelta = tickInterval * 4
 		local realTime = RealTime()
 
-		if statechange or (self._trySetTimeAgain and realTime > self._trySetTimeAgain) or (not masterDelta or masterDelta > maxMasterDelta) then
-			this_st:SetTime(targettime, true)
+		if changed or (self._trySetTimeAgain and realTime > self._trySetTimeAgain) or (not masterDelta or masterDelta > maxMasterDelta) then
+			streamObj:SetTime(targettime, true)
 
-			local thisCurtime = this_st:GetMasterTime()
+			local thisCurtime = streamObj:GetMasterTime()
 			local thisDelta = math.abs(thisCurtime - targettime)
 
 			if thisDelta > maxThisDelta then
@@ -451,8 +666,6 @@ function ENT:MasterRadioSyncThink()
 			end
 		end
 	end
-
-	self._supermasterradio = nil
 end
 
 function ENT:PlaybackLoopModeThink()
@@ -516,10 +729,6 @@ function ENT:StreamStopAnimModel()
 		end
 
 		self:CallModelFunction("AnimReset")
-	end
-
-	if self.old then
-		self.old.beatlevel = nil
 	end
 
 	self.AnimStopped = true

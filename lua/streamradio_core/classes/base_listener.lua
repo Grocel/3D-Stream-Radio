@@ -5,7 +5,6 @@ if not istable(CLASS) then
 	return
 end
 
-local LIBNetwork = StreamRadioLib.Network
 local LIBNet = StreamRadioLib.Net
 local LIBUtil = StreamRadioLib.Util
 
@@ -183,53 +182,147 @@ local function g_register_thinkfunc()
 	end)
 end
 
-LIBNetwork.AddNetworkString(g_hookname)
+LIBNet.AddNetworkString(g_hookname)
 
-LIBNet.Receive(g_hookname, function(len, ply)
-	if SERVER and not IsValid(ply) then
+LIBNet.ReceiveDalayed(
+	g_hookname,
+	{
+		maxSize = 1024,
+		liveTime = 30,
+		conditionCallback = function(data, len, ply)
+			if SERVER and not IsValid(ply) then
+				return false
+			end
+
+			if not data then
+				return false
+			end
+
+			local entIdx = data.entIdx
+			if not entIdx then
+				return false
+			end
+
+			local name = data.name
+			if not name or name == "" then
+				return false
+			end
+
+			local id = data.id
+			if not id or id == "" then
+				return false
+			end
+
+			local ent = ents.GetByIndex(entIdx)
+			if not IsValid(ent) then
+				return false
+			end
+
+			local classobjs_nw_register = ent._3dstraemradio_classobjs_nw_register
+			if not classobjs_nw_register then
+				return false
+			end
+
+			local this = classobjs_nw_register[name]
+			if not IsValid(this) then
+				return false
+			end
+
+			data.ent = ent
+			data.obj = this
+
+			return true
+		end,
+		dataReceiverCallback = function(len, ply)
+			local entIdx = LIBNet.ReadEntityIdx()
+			local class = LIBNet.ReadIdentifier()
+			local name = LIBNet.ReadIdentifier()
+			local id = LIBNet.ReadIdentifier()
+
+			local classObj = StreamRadioLib.GetClass(class)
+			local innerData = nil
+
+			if classObj and classObj.NetDataMainReceiver then
+				innerData = classObj:NetDataMainReceiver(id, len, ply)
+			end
+
+			local data = {
+				entIdx = entIdx,
+				class = class,
+				name = name,
+				id = id,
+				innerData = innerData
+			}
+
+			return data
+		end,
+		callback = function(data, len, ply)
+			if SERVER and not IsValid(ply) then
+				return
+			end
+
+			if not data then
+				return
+			end
+
+			local ent = data.ent
+			local this = data.obj
+			local name = data.name
+
+			if ent ~= this:GetEntity() then
+				return
+			end
+
+			if name ~= this:GetName() then
+				return
+			end
+
+			local id = data.id
+			local innerData = data.innerData
+
+			this:CallNetReceive(id, innerData, len, ply)
+		end,
+	}
+)
+
+CLASS.NetDataSenders = {}
+CLASS.NetDataReceivers = {}
+
+function CLASS:NetDataMainSender(id, data)
+	if not id or id == "" then
 		return
 	end
 
-	local nwent = net.ReadEntity()
-	local nwname = LIBNet.ReceiveIdentifier()
-	local id = LIBNet.ReceiveIdentifier()
-
-	if not IsValid(nwent) then return end
-	if not nwname then return end
-	if not id then return end
-
-	if nwname == "" then return end
-	if id == "" then return end
-
-	local classobjs_nw_register = nwent._3dstraemradio_classobjs_nw_register
-	if not classobjs_nw_register then return end
-
-	local this = classobjs_nw_register[nwname]
-	if not IsValid(this) then
+	local senders = self.NetDataSenders
+	if not senders then
 		return
 	end
 
-	if not this._netreceivefuncs then
+	local sender = senders[id]
+	if not sender then
 		return
 	end
 
-	local thisnwent = this:GetEntity()
-	if nwent ~= thisnwent then
-		return
+	sender(self, data)
+end
+
+function CLASS:NetDataMainReceiver(id, len, ply)
+	if not id or id == "" then
+		return nil
 	end
 
-	local thisnwname = this:GetNWName()
-	if nwname ~= thisnwname then
-		return
+	local receivers = self.NetDataReceivers
+	if not receivers then
+		return nil
 	end
 
-	local func = this:GetFunction(this._netreceivefuncs[id])
-	if not func then
-		return
+	local receiver = receivers[id]
+	if not receiver then
+		return nil
 	end
 
-	func(this, id, len, ply)
-end)
+	return receiver(self, len, ply)
+end
 
 function CLASS:AssignToListenGroup()
 	return self:GetID()
@@ -246,7 +339,6 @@ function CLASS:Create()
 	self._netreceivefuncs = {}
 	self.CanListen = true
 	self.Entity = nil
-	self.NWName = ''
 
 	self.Network = self:CreateListener({
 		Active = false,
@@ -400,11 +492,11 @@ function CLASS:GetListengroup()
 end
 
 local function CopyValue(value)
-	local t = type(value)
-
 	if IsColor(value) then
 		return Color(value.r, value.g, value.b, value.a)
 	end
+
+	local t = type(value)
 
 	if t == "Vector" then
 		return Vector(value.x, value.y, value.z)
@@ -821,16 +913,16 @@ function CLASS:AddToNwRegisterInternal(nwRegister)
 		return
 	end
 
-	local nwname = self:GetNWName()
-	if not nwname then
+	local name = self:GetName()
+	if not name then
 		return
 	end
 
-	if nwname == "" then
+	if name == "" then
 		return
 	end
 
-	nwRegister[nwname] = self
+	nwRegister[name] = self
 	self:SetReferenceClassobjsNWRegister(nwRegister)
 end
 
@@ -839,16 +931,16 @@ function CLASS:RemoveFromNwRegisterInternal(nwRegister)
 		return
 	end
 
-	local nwname = self:GetNWName()
-	if not nwname then
+	local name = self:GetName()
+	if not name then
 		return
 	end
 
-	if nwname == "" then
+	if name == "" then
 		return
 	end
 
-	nwRegister[nwname] = nil
+	nwRegister[name] = nil
 	self:SetReferenceClassobjsNWRegister(nwRegister)
 end
 
@@ -896,118 +988,131 @@ function CLASS:SetEntity(ent)
 	self:ApplyNetworkedMode()
 end
 
-function CLASS:SetNWName(nwname)
-	nwname = tostring(nwname or "")
-	nwname = string.gsub(nwname, "[%/%\\%s]", "_")
-
-	self.NWName = nwname
-	self:ApplyNetworkedMode()
-end
-
-function CLASS:GetNWName(name)
-	return self.NWName or ""
-end
-
-do
-	local loopThis = function(funcName, func)
-		if not isfunction(func) then return end
-
-		if funcName == "SetNWVarCallback" then return end
-		if not string.find(funcName, "^[G|S]etNW") then return end
-
-		CLASS[funcName] = function(this, key, value, ...)
-			if not this.Valid then return value end
-
-			local entTable = this:GetEntityTable()
-			if not entTable then return value end
-
-			local prefix = this:GetNWName()  .. "/"
-			key = prefix .. tostring(key or "")
-
-			local r = func(entTable, key, value, ...)
-
-			if r == nil then
-				r = value
-			end
-
-			return r
-		end
+function CLASS:GetNetworkValue(key, default)
+	if not self.Valid then
+		return default
 	end
 
-	for funcName, func in pairs(LIBNetwork) do
-		loopThis(funcName, func)
+	local ent = self:GetEntity()
+	if not ent then
+		return default
 	end
+
+	local func = ent.GetNetworkValueForObject
+
+	if not func then
+		return default
+	end
+
+	local name = self:GetName()
+	local value = func(ent, name, key)
+
+	if value == nil then
+		value = default
+	end
+
+	return value
 end
 
-function CLASS:SetNWVarCallback(key, datatype, func, ...)
-	if not self.Valid then return end
+function CLASS:SetNetworkValue(key, value)
+	if CLIENT then
+		return
+	end
 
-	local entTable = self:GetEntityTable()
-	if not entTable then return end
+	if not self.Valid then
+		return
+	end
 
-	func = self:GetFunction(func)
-	assert(func, "argument #2 must be a function!")
+	local ent = self:GetEntity()
+	if not ent then
+		return
+	end
 
-	local prefix = self:GetNWName() .. "/"
-	key = prefix .. tostring(key or "")
+	local func = ent.SetNetworkValueForObject
 
-	local prefixReg = "^" .. string.PatternSafe(prefix)
+	if not func then
+		return
+	end
 
-	local proxyfunc = function(this, nwkey, ...)
+	local name = self:GetName()
+
+	func(ent, name, key, value)
+end
+
+function CLASS:SetNetworkValueCallback(key, callback)
+	if not self.Valid then
+		return
+	end
+
+	local ent = self:GetEntity()
+	if not ent then
+		return
+	end
+
+	local func = ent.SetNetworkValueCallbackForObject
+
+	if not func then
+		return
+	end
+
+	local name = self:GetName()
+
+	local proxyfunc = function(this, oldv, newv)
 		if not IsValid(self) then return end
 		if not self.Network.Active then return end
 
-		nwkey = string.gsub(nwkey, prefixReg, "", 1 )
-
 		self._nw_proxycall = true
-		local ret = {func(self, nwkey, ...)}
+		local ret = {callback(self, key, oldv, newv)}
 		self._nw_proxycall = nil
 
 		return unpack(ret)
 	end
 
-	return LIBNetwork.SetNWVarCallback(entTable, datatype, key, proxyfunc, ...)
+	func(ent, name, key, proxyfunc)
 end
 
 function CLASS:NetReceive(id, func)
 	id = tostring(id or "")
 	if id == "" then return end
 
-	local nwname = self:GetNWName()
-
-	if nwname and nwname ~= "" then
-		LIBNetwork.AddNetworkString(nwname)
+	if not LIBNet.ValidateIdentifier(id) then
+		return
 	end
 
-	LIBNetwork.AddNetworkString(id)
 	self._netreceivefuncs[id] = func
 end
 
-function CLASS:NetSend(id, func, sendfunc, ...)
+function CLASS:NetSend(id, data, sendfunc, ...)
 	if not self.Network.Active then return end
 
 	id = tostring(id or "")
 	if id == "" then return end
 
 	local ent = self:GetEntity()
-	local nwname = self:GetNWName()
+	local class = self:GetClassname()
+	local name = self:GetName()
 
 	if not IsValid(ent) then return end
-	if not nwname then return end
-	if nwname == "" then return end
+	if not name then return end
+	if name == "" then return end
 
-	LIBNetwork.AddNetworkString(nwname)
-	LIBNetwork.AddNetworkString(id)
+	if not LIBNet.ValidateIdentifier(name) then
+		return
+	end
+
+	if not LIBNet.ValidateIdentifier(id) then
+		return
+	end
 
 	LIBNet.Start(g_hookname, false)
 
-	net.WriteEntity(ent)
-	LIBNet.SendIdentifier(nwname)
-	LIBNet.SendIdentifier(id)
+	LIBNet.WriteEntity(ent)
+	LIBNet.WriteIdentifier(class)
+	LIBNet.WriteIdentifier(name)
+	LIBNet.WriteIdentifier(id)
 
-	func = self:GetFunction(func)
-	if func then
-		func(self)
+	if self.NetDataMainSender then
+		self:NetDataMainSender(id, data)
 	end
 
 	if CLIENT then
@@ -1023,7 +1128,7 @@ function CLASS:NetSend(id, func, sendfunc, ...)
 	sendfunc(...)
 end
 
-function CLASS:NetSendToPlayers(id, func, playerlist)
+function CLASS:NetSendToPlayers(id, playerlist, data)
 	if CLIENT then
 		return
 	end
@@ -1031,7 +1136,20 @@ function CLASS:NetSendToPlayers(id, func, playerlist)
 	local playerlist = table.ClearKeys(playerlist or {})
 	if #playerlist <= 0 then return end
 
-	self:NetSend(id, func, net.Send, playerlist)
+	self:NetSend(id, data, net.Send, playerlist)
+end
+
+function CLASS:CallNetReceive(id, data, len, ply)
+	if not self._netreceivefuncs then
+		return
+	end
+
+	local func = self:GetFunction(self._netreceivefuncs[id])
+	if not func then
+		return
+	end
+
+	func(self, id, data, len, ply)
 end
 
 function CLASS:ApplyNetworkedMode()
@@ -1057,16 +1175,13 @@ end
 function CLASS:ActivateNetworkedMode()
 	self.Network.Active = true
 
+	self:AddToNwRegister(self:GetReferenceClassobjsNWRegister())
+
 	if CLIENT then
 		self._nw_applycall = true
 		self:ApplyNetworkVarsInternal()
 		self._nw_applycall = nil
 	end
-
-	local nwname = self:GetNWName()
-	LIBNetwork.AddNetworkString(nwname)
-
-	self:AddToNwRegister(self:GetReferenceClassobjsNWRegister())
 end
 
 function CLASS:DeactivateNetworkedMode()

@@ -6,7 +6,6 @@ if not istable(CLASS) then
 end
 
 local LIBNet = StreamRadioLib.Net
-local LIBNetwork = StreamRadioLib.Network
 local LIBUtil = StreamRadioLib.Util
 
 local emptyTableSafe = LIBUtil.EmptyTableSafe
@@ -19,14 +18,38 @@ StreamRadioLib.Hook.Add("PostCleanupMap", "reset_cache_list", function()
 	g_listcache:Empty()
 end)
 
+local g_grid_bits = 4
+local g_grid_max = bit.lshift(1, g_grid_bits) - 1
+local g_grid_y_offset = g_grid_bits
+
+CLASS.NetDataSenders.net_data = function(thisObj, data)
+	local data = thisObj.Data
+	local hash = thisObj:GetHashFromData(data)
+
+	LIBNet.WriteList(data)
+	LIBNet.WriteHash(hash)
+end
+
+CLASS.NetDataReceivers.net_data = function(thisClass, len, ply)
+	local listData = LIBNet.ReadList()
+	local listHash = LIBNet.ReadHash()
+
+	local data = {
+		listData = listData,
+		listHash = listHash,
+	}
+
+	return data
+end
+
 function CLASS:Create()
 	BASE.Create(self)
 
 	self.ScrollBar = self:AddPanelByClassname("scrollbar", true)
 	self.ScrollBar:SetName("scrollbar")
-	self.ScrollBar:SetNWName("sbar")
 	self.ScrollBar:SetSkinIdentifyer("scrollbar")
 	self.ScrollBar:SetSize(30, 30)
+	self.ScrollBar:SetHorizontal(false)
 
 	self.ScrollBar.OnScroll = function()
 		self:UpdateButtons()
@@ -35,7 +58,7 @@ function CLASS:Create()
 	self.Hash = self:CreateListener({
 		value = "",
 	}, function(this, k, v, oldv)
-		self:SetNWString("Hash", v)
+		self:SetNetworkValue("Hash", v)
 
 		if SERVER then return end
 		self:NetworkButtons()
@@ -46,34 +69,37 @@ function CLASS:Create()
 	self.IconIDs = {}
 	self.NetworkPlayerList = {}
 
-	self.Layout.IsHorizontal = false
-	self.Layout.ListGridX = 2
-	self.Layout.ListGridY = 6
+	self.Layout.ListSize = Vector(2, 6, 0)
 
 	self.Layout = self.Layout + function(this, k, v)
-		if k == "ListGridX" then
-			self:RecreateButtons()
-			self:SetNWInt("ListGridX", v)
-		end
+		if k == "ListSize" then
+			v.x = math.Clamp(v.x, 0, g_grid_max)
+			v.y = math.Clamp(v.y, 0, g_grid_max)
 
-		if k == "ListGridY" then
+			if self.Layout.ListSize ~= v then
+				self.Layout.ListSize = v
+				return
+			end
+
 			self:RecreateButtons()
-			self:SetNWInt("ListGridY", v)
+			self:SetNetworkListSize(v)
 		end
 
 		if k == "Margin" then
 			self:UpdateButtons()
 		end
 
-		if k == "IsHorizontal" then
-			self:UpdateButtons()
-			self:SetNWBool("IsHorizontal", v)
-		end
-
 		if k == "Visible" then
 			if v then
 				self:NetworkButtons()
 			end
+		end
+	end
+
+	self.ScrollBar.Scroll = self.ScrollBar.Scroll + function(this, k, v)
+		if k == "IsHorizontal" then
+			self:InvalidateLayout()
+			self:UpdateButtons()
 		end
 	end
 
@@ -84,30 +110,16 @@ function CLASS:Create()
 	self:RecreateButtons()
 
 	if CLIENT then
-		self:NetReceive("data", function(this, id, len, ply)
-			local count = net.ReadUInt(16)
-			local newdata = {}
-
-			for index = 1, count do
-				local text, icon = LIBNet.ReceiveListEntry()
-
-				table.insert(newdata, {
-					text = text,
-					icon = icon,
-				})
-			end
-
-			local newhash = LIBNet.ReceiveHash()
+		self:NetReceive("net_data", function(this, id, data, len, ply)
+			local listData = data.listData
+			local listHash = data.listHash
 
 			-- Store the result of our request for later use
-			g_listcache:Set(newhash, newdata)
-			self:SetData(newdata)
+			g_listcache:Set(listHash, listData)
+			self:SetData(listData)
 		end)
 	else
-		LIBNetwork.AddNetworkString("data")
-		LIBNetwork.AddNetworkString("datarequest")
-
-		self:NetReceive("datarequest", function(this, id, len, ply)
+		self:NetReceive("net_datarequest", function(this, id, data, len, ply)
 			self.NetworkPlayerList[ply] = ply
 
 			self:NetworkButtons()
@@ -136,8 +148,6 @@ function CLASS:PerformLayout(...)
 		scrollbar:SetSize(barwidth, h)
 		scrollbar:SetPos(w - barwidth, 0)
 	end
-
-	scrollbar:AutoSetHorizontal()
 end
 
 function CLASS:ClearButtons()
@@ -172,7 +182,6 @@ function CLASS:GetOrCreateButton(buttonindex)
 	if not IsValid(button) then
 		button = self:AddPanelByClassname("button", true)
 		button:SetName("button" .. buttonindex)
-		button:SetNWName("but" .. buttonindex)
 		button:SetSkinIdentifyer("button")
 
 		self:CallHook("OnItemCreate", button, buttonindex)
@@ -212,22 +221,11 @@ function CLASS:NetworkButtonsInternal()
 			end
 		end
 
-		self:NetSend("datarequest")
+		self:NetSend("net_datarequest")
 		return
 	end
 
-	self:NetSendToPlayers("data", function()
-		local data = self.Data
-		local hash = self:GetHashFromData(data)
-
-		net.WriteUInt(#data, 16)
-
-		for i, v in ipairs(data) do
-			LIBNet.SendListEntry(v.text, v.icon)
-		end
-
-		LIBNet.SendHash(hash)
-	end, self.NetworkPlayerList)
+	self:NetSendToPlayers("net_data", self.NetworkPlayerList)
 
 	emptyTableSafe(self.NetworkPlayerList)
 end
@@ -235,8 +233,10 @@ end
 function CLASS:UpdateButtonsInternal()
 	local scrollbar = self.ScrollBar
 	local data = self.Data or {}
-	local ListSizeX = self.Layout.ListGridX
-	local ListSizeY = self.Layout.ListGridY
+
+	local ListSize = self.Layout.ListSize
+	local ListSizeX = ListSize.x
+	local ListSizeY = ListSize.y
 
 	self:CalcHash()
 
@@ -255,9 +255,9 @@ function CLASS:UpdateButtonsInternal()
 		return
 	end
 
-	local listsize = #data
+	local ListLength = #data
 
-	if listsize <= 0 then
+	if ListLength <= 0 then
 		self:ClearButtons()
 		return
 	end
@@ -276,7 +276,7 @@ function CLASS:UpdateButtonsInternal()
 	local buttonarea_h = h
 
 	if ishorizontal then
-		maxscroll = listsize / ListSizeY - ListSizeX
+		maxscroll = ListLength / ListSizeY - ListSizeX
 		maxscroll = math.ceil(maxscroll)
 
 		scrollbar:SetMaxScroll(maxscroll)
@@ -286,7 +286,7 @@ function CLASS:UpdateButtonsInternal()
 		barwidth = scrollbar:GetHeight() + margin
 		buttonarea_h = buttonarea_h - barwidth
 	else
-		maxscroll = listsize / ListSizeX - ListSizeY
+		maxscroll = ListLength / ListSizeX - ListSizeY
 		maxscroll = math.ceil(maxscroll)
 
 		scrollbar:SetMaxScroll(maxscroll)
@@ -391,7 +391,7 @@ function CLASS:GetHashFromData(data)
 	table.insert(datastring, string.format("[%d]", #data))
 	datastring = table.concat(datastring, "\n")
 
-	local hash = LIBNetwork.Hash(datastring)
+	local hash = LIBNet.Hash(datastring)
 	return hash
 end
 
@@ -448,11 +448,11 @@ function CLASS:ClearData()
 end
 
 function CLASS:SetHorizontal(horizontal)
-	self.Layout.IsHorizontal = horizontal or false
+	self.ScrollBar:SetHorizontal(horizontal or false)
 end
 
 function CLASS:GetHorizontal()
-	return self.Layout.IsHorizontal or false
+	return self.ScrollBar:GetHorizontal()
 end
 
 function CLASS:GetScrollBar()
@@ -467,27 +467,43 @@ function CLASS:ForEachButton(func, ...)
 end
 
 function CLASS:SetGridSize(x, y)
-	x = x or 0
-	y = y or 0
+	x = math.floor(x or 0)
+	x = math.max(x, 0)
+	x = math.min(x, g_grid_max)
 
-	if x < 0 then
-		x = 0
-	end
+	y = math.floor(y or 0)
+	y = math.max(y, 0)
+	y = math.min(y, g_grid_max)
 
-	if y < 0 then
-		y = 0
-	end
-
-	self.Layout.ListGridX = x
-	self.Layout.ListGridY = y
+	self.Layout.ListSize = Vector(x, y, 0)
 end
 
 function CLASS:GetGridSize()
-	return self.Layout.ListGridX or 0, self.Layout.ListGridY or 0
+	local size = self.Layout.ListSize
+
+	if not size then
+		return 0, 0
+	end
+
+	return size.x, size.y
 end
 
 function CLASS:GetMaxButtonCount()
-	return self.Layout.ListGridX * self.Layout.ListGridY
+	local x, y = self:GetGridSize()
+	return x * y
+end
+
+function CLASS:SetNetworkListSize(vec)
+	local xBits = math.floor(vec.x)
+	xBits = bit.band(xBits, g_grid_max)
+
+	local yBits = math.floor(vec.y)
+	yBits = bit.band(yBits, g_grid_max)
+	yBits = bit.lshift(yBits, g_grid_y_offset)
+
+	local listSizeBits = bit.bor(xBits, yBits)
+
+	self:SetNetworkValue("ListSize", listSizeBits)
 end
 
 function CLASS:ActivateNetworkedMode()
@@ -495,35 +511,31 @@ function CLASS:ActivateNetworkedMode()
 	self.ScrollBar:ActivateNetworkedMode()
 
 	if SERVER then
-		self:SetNWInt("ListGridX", self.Layout.ListGridX)
-		self:SetNWInt("ListGridY", self.Layout.ListGridY)
-		self:SetNWBool("IsHorizontal", self:GetHorizontal())
-
+		self:SetNetworkListSize(self.Layout.ListSize)
 		self:CalcHash()
 		return
 	end
 
-	self:SetGridSize(self:GetNWInt("ListGridX", 0), self:GetNWInt("ListGridY", 0))
-	self:SetHorizontal(self:GetNWBool("IsHorizontal", false))
+	self:SetNetworkValueCallback("ListSize", function(this, nwkey, oldvar, newvar)
+		local x = bit.band(newvar, g_grid_max)
+		local y = bit.band(bit.rshift(newvar, g_grid_y_offset), g_grid_max)
 
-	local hash = self:GetNWString("Hash", "")
-	self.Hash.value = hash
-
-	self:SetNWVarCallback("ListGridX", "Int", function(this, nwkey, oldvar, newvar)
-		self.Layout.ListGridX = newvar
+		self:SetGridSize(x, y)
 	end)
 
-	self:SetNWVarCallback("ListGridY", "Int", function(this, nwkey, oldvar, newvar)
-		self.Layout.ListGridY = newvar
-	end)
-
-	self:SetNWVarCallback("IsHorizontal", "Bool", function(this, nwkey, oldvar, newvar)
-		self:SetHorizontal(newvar)
-	end)
-
-	self:SetNWVarCallback("Hash", "String", function(this, nwkey, oldvar, newvar)
+	self:SetNetworkValueCallback("Hash", function(this, nwkey, oldvar, newvar)
 		self.Hash.value = newvar or ""
 	end)
+
+	local size = self:GetNetworkValue("ListSize", 0)
+
+	local x = bit.band(size, g_grid_max)
+	local y = bit.band(bit.rshift(size, g_grid_y_offset), g_grid_max)
+
+	self:SetGridSize(x, y)
+
+	local hash = self:GetNetworkValue("Hash", "")
+	self.Hash.value = hash
 
 	self:NetworkButtons()
 	self:UpdateButtons()
@@ -548,7 +560,7 @@ function CLASS:GetHash()
 	local curhash = self.Hash.value or ""
 
 	if CLIENT and self.Network.Active then
-		curhash = self:GetNWString("Hash", "")
+		curhash = self:GetNetworkValue("Hash", "")
 	end
 
 	return curhash
@@ -560,7 +572,7 @@ function CLASS:OnModelSetup(setup)
 	if setup.gridsize then
 		local s = setup.gridsize
 		local w = s.width or s.w or s.x or s[1] or 0
-		local h = s.height or s.y or s[2] or 0
+		local h = s.height or s.h or s.y or s[2] or 0
 
 		self:SetGridSize(w, h)
 	end

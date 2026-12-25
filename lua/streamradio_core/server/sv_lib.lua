@@ -6,6 +6,8 @@ local LIBHook = StreamRadioLib.Hook
 local LIBUtil = StreamRadioLib.Util
 local LIBPrint = StreamRadioLib.Print
 
+LIBNet.AddNetworkString("Control")
+
 LIBNet.Receive("Control", function( len, ply )
 	local trace = StreamRadioLib.Trace( ply )
 	StreamRadioLib.Control(ply, trace, net.ReadBool())

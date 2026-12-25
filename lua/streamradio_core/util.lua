@@ -60,7 +60,7 @@ end
 function LIB.Hash(str)
 	str = tostring(str or "")
 
-	local salt = "StreamRadioLib_Hash20230810"
+	local salt = "StreamRadioLib_Hash20261221"
 
 	local data = string.format(
 		"[%s][%s]",
