@@ -56,7 +56,6 @@ function CLASS:Create()
 		end
 
 		self:SetNetworkValue(k, v)
-		self:ApplyNetworkVars()
 		self:InvalidateLayout()
 	end)
 
@@ -209,32 +208,11 @@ function CLASS:ActivateNetworkedMode()
 	self.Browser:ActivateNetworkedMode()
 	self.Player:ActivateNetworkedMode()
 
-	if SERVER then
-		self:SetNetworkValue("PlayerOpened", self.State.PlayerOpened)
-		return
-	end
+	self.State.PlayerOpened = self:GetNetworkValue("PlayerOpened", false)
 
 	self:SetNetworkValueCallback("PlayerOpened", function(this, nwkey, oldvar, newvar)
 		self.State.PlayerOpened = newvar
 	end)
-end
-
-function CLASS:ApplyNetworkVarsInternal()
-	BASE.ApplyNetworkVarsInternal(self)
-
-	self.State.PlayerOpened = self:GetNetworkValue("PlayerOpened", false)
-end
-
-function CLASS:PreDupe()
-	local data = {}
-
-	data.PlayerOpened = self.State.PlayerOpened
-
-	return data
-end
-
-function CLASS:PostDupe(data)
-	self.State.PlayerOpened = data.PlayerOpened
 end
 
 return true

@@ -14,9 +14,6 @@ local g_allowedit_offset = g_fraction_bits
 function CLASS:Create()
 	BASE.Create(self)
 
-	local fractionBits = 0
-	local allowEditBits = 0
-
 	self.Progress = self:CreateListener({
 		Fraction = 0,
 		AllowEdit = false,
@@ -34,24 +31,12 @@ function CLASS:Create()
 			self:UpdateText()
 
 			self:InvalidateLayout(true)
-
-			fractionBits = math.floor(v * g_fraction_steps)
-			fractionBits = bit.band(fractionBits, g_fraction_steps)
-
-			self.Progress.NWInt = bit.bor(fractionBits, allowEditBits)
+			self:NetworkProgressNWInt()
 		end
 
 		if k == "AllowEdit" then
-			allowEditBits = v and 1 or 0
-			allowEditBits = bit.band(allowEditBits, 0x1)
-			allowEditBits = bit.lshift(allowEditBits, g_allowedit_offset)
-
-			self.Progress.NWInt = bit.bor(fractionBits, allowEditBits)
 			self:InvalidateLayout()
-		end
-
-		if k == "NWInt" then
-			self:SetNetworkValue("Progress", v)
+			self:NetworkProgressNWInt()
 		end
 	end)
 
@@ -388,41 +373,42 @@ function CLASS:GetTextDisabledColor()
 	return col
 end
 
+function CLASS:NetworkProgressNWInt()
+	if not SERVER or self._noNetworkProgressNWInt then
+		return
+	end
+
+	local fractionBits = math.floor(self.Progress.Fraction * g_fraction_steps)
+	fractionBits = bit.band(fractionBits, g_fraction_steps)
+
+	local allowEditBits = self.Progress.AllowEdit and 1 or 0
+	allowEditBits = bit.band(allowEditBits, 0x1)
+	allowEditBits = bit.lshift(allowEditBits, g_allowedit_offset)
+
+	local nwInt = bit.bor(fractionBits, allowEditBits)
+
+	self:SetNetworkValue("Progress", nwInt)
+end
+
+function CLASS:HandleProgressNWInt(nwInt)
+	self._noNetworkProgressNWInt = true
+
+	self.Progress.Fraction = bit.band(nwInt, g_fraction_steps) / g_fraction_steps
+	self.Progress.AllowEdit = bit.band(bit.rshift(nwInt, g_allowedit_offset), 0x1) > 0
+
+	self._noNetworkProgressNWInt = nil
+
+	self:NetworkProgressNWInt()
+end
 
 function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
 
-	if SERVER then
-		self:SetNetworkValue("Progress", self.Progress.NWInt)
-		return
-	end
+	self:HandleProgressNWInt(self:GetNetworkValue("Progress", 0))
 
 	self:SetNetworkValueCallback("Progress", function(this, nwkey, oldvar, newvar)
-		self.Progress.NWInt = newvar
-
-		self:SetFraction(bit.band(newvar, g_fraction_steps) / g_fraction_steps)
-		self:SetAllowFractionEdit(bit.band(bit.rshift(newvar, g_allowedit_offset), 0x1) > 0)
+		self:HandleProgressNWInt(newvar)
 	end)
-
-	local nwInt = self:GetNetworkValue("Progress", 0)
-	self.Progress.NWInt = nwInt
-
-	self:SetFraction(bit.band(nwInt, g_fraction_steps) / g_fraction_steps)
-	self:SetAllowFractionEdit(bit.band(bit.rshift(nwInt, g_allowedit_offset), 0x1) > 0)
-end
-
-function CLASS:PreDupe()
-	local data = {}
-
-	data.Fraction = self:GetFraction()
-	data.AllowEdit = self:GetAllowFractionEdit()
-
-	return data
-end
-
-function CLASS:PostDupe(data)
-	self:SetFraction(data.Fraction)
-	self:SetAllowFractionEdit(data.AllowEdit)
 end
 
 return true

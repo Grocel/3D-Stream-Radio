@@ -92,10 +92,10 @@ function CLASS:Create()
 			recachePanel(self)
 
 			local parent = self:GetParent()
-			if not IsValid(parent) then return end
-
-			recachePanel(parent)
-			parent:ForEachChild(updateothers)
+			if IsValid(parent) then
+				recachePanel(parent)
+				parent:ForEachChild(updateothers)
+			end
 		end
 
 		if k == "Visible" then
@@ -134,7 +134,7 @@ function CLASS:Create()
 
 	if CLIENT then
 		self.Colors = self:CreateListener({
-			Main = Color(255,255,255),
+			Main = Color(255, 255, 255),
 			DrawAlpha = 1,
 		}, function(...)
 			self:QueueCall("PerformRerender")
@@ -286,7 +286,7 @@ function CLASS:_RenderInternal()
 	self._rendered = true
 end
 
-local g_colDebug = Color(0,0,0,200)
+local g_colDebug = Color(0, 0, 0, 200)
 
 function CLASS:Render()
 	if not self.debugborders then return end

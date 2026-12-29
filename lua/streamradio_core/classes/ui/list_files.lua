@@ -108,37 +108,31 @@ function CLASS:SaveScrollPos(path)
 	if CLIENT and self.Network.Active then return end
 	if not IsValid(self.ScrollBar) then return end
 
-	local dd = self.ScrollBar.DupeData or {}
-	local dupescroll = dd.Scroll or 0
-
 	path = path or self:GetPath()
-	self.Scollposes:Set(path, self.ScrollBar.Scroll.Pos or dupescroll)
+	self.Scollposes:Set(path, self.ScrollBar:GetScroll())
 end
 
 function CLASS:RestoreScrollPos()
 	if CLIENT and self.Network.Active then return end
 	if not IsValid(self.ScrollBar) then return end
 
-	local dd = self.ScrollBar.DupeData or {}
-	local dupescroll = dd.Scroll or 0
-
 	local path = self:GetPath()
-	self.ScrollBar.Scroll.Pos = self.Scollposes:Get(path) or dupescroll
+	self.ScrollBar:SetScroll(self.Scollposes:Get(path) or 0)
 end
 
 function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
+
+	self.Path.Value = self:GetNetworkValue("Path", "")
+
 	if SERVER then
-		self:SetNetworkValue("Path", self.Path.Value or "")
+		self:SaveScrollPos(self.Path.Value)
 		self:BuildList()
-		return
 	end
 
 	self:SetNetworkValueCallback("Path", function(this, nwkey, oldvar, newvar)
 		self.Path.Value = newvar
 	end)
-
-	self.Path.Value = self:GetNetworkValue("Path", "")
 end
 
 function CLASS:PreDupe()

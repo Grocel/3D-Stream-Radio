@@ -167,7 +167,6 @@ function CLASS:Create()
 		self:SetNetworkValue(k, v)
 		self:UpdatePath()
 
-		self:ApplyNetworkVars()
 		self:InvalidateLayout()
 	end)
 
@@ -507,32 +506,11 @@ function CLASS:ActivateNetworkedMode()
 	self.ListFiles:ActivateNetworkedMode()
 	self.ListPlaylist:ActivateNetworkedMode()
 
-	if SERVER then
-		self:SetNetworkValue("PlaylistOpened", self.State.PlaylistOpened)
-		return
-	end
+	self.State.PlaylistOpened = self:GetNetworkValue("PlaylistOpened", false)
 
 	self:SetNetworkValueCallback("PlaylistOpened", function(this, nwkey, oldvar, newvar)
 		self.State.PlaylistOpened = newvar
 	end)
-end
-
-function CLASS:ApplyNetworkVarsInternal()
-	BASE.ApplyNetworkVarsInternal(self)
-
-	self.State.PlaylistOpened = self:GetNetworkValue("PlaylistOpened", false)
-end
-
-function CLASS:PreDupe()
-	local data = {}
-
-	data.PlaylistOpened = self.State.PlaylistOpened
-
-	return data
-end
-
-function CLASS:PostDupe(data)
-	self.State.PlaylistOpened = data.PlaylistOpened
 end
 
 return true

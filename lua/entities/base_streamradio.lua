@@ -58,7 +58,17 @@ function ENT:SetupDataTables()
 	self:NetworkVarNotify("DataContainer1", self.HandleDataContainerUpdateNextTick)
 	self:NetworkVarNotify("DataContainer2", self.HandleDataContainerUpdateNextTick)
 	self:NetworkVarNotify("DataContainer3", self.HandleDataContainerUpdateNextTick)
-	self:NetworkVarNotify("DataContainer4", self.HandleDataContainerUpdateNextTick)
+
+	local firstContainerUpdate = true
+
+	self:NetworkVarNotify("DataContainer4", function(this, name, oldv, newv)
+		self:HandleDataContainerUpdateNextTick()
+
+		if firstContainerUpdate then
+			self:HandleDataContainerUpdate()
+			firstContainerUpdate = nil
+		end
+	end)
 end
 
 function ENT:HandleDataContainerUpdateNextTick()
@@ -204,11 +214,18 @@ end
 
 function ENT:SetNetworkValueForObject(objName, key, value)
 	local handlers = self._NetworkObjectMap[objName]
-	local handler = handlers and handlers[key]
-	local setter = handler and handler.setter
+	local handlerItem = handlers and handlers[key]
+	local setter = handlerItem and handlerItem.setter
 
 	if not setter then
 		error(string.format("No setter for '%s' | '%s' found!", objName, key))
+		return
+	end
+
+	local lastvalue = handlerItem.lastvalue
+	handlerItem.lastvalue = value
+
+	if lastvalue ~= nil and lastvalue == value then
 		return
 	end
 
@@ -217,18 +234,21 @@ end
 
 function ENT:SetNetworkValueCallbackForObject(objName, key, proxyfunc)
 	self._NetworkObjectMapCallbacks[objName] = self._NetworkObjectMapCallbacks[objName] or {}
-	self._NetworkObjectMapCallbacks[objName][key] = proxyfunc
+	self._NetworkObjectMapCallbacks[objName][key] = {
+		proxyfunc = proxyfunc
+	}
 end
 
 function ENT:CallNetworkValueCallbackForObject(objName, key, oldv, newv)
 	local callbacks = self._NetworkObjectMapCallbacks[objName]
-	local callback = callbacks and callbacks[key]
+	local callbackItem = callbacks and callbacks[key]
+	local proxyfunc = callbackItem and callbackItem.proxyfunc
 
-	if not callback then
+	if not proxyfunc then
 		return
 	end
 
-	callback(self, oldv, newv)
+	proxyfunc(self, oldv, newv)
 end
 
 function ENT:AddObjectNetworkHandler(params)
@@ -693,7 +713,6 @@ function ENT:Initialize()
 	self:GetOrCreateStream()
 	self:CheckTransmitState()
 
-	self:SetDataContainerFromBufferNextTick()
 	self:HandleDataContainerUpdateNextTick()
 end
 

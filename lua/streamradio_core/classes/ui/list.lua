@@ -506,6 +506,13 @@ function CLASS:SetNetworkListSize(vec)
 	self:SetNetworkValue("ListSize", listSizeBits)
 end
 
+function CLASS:HandleNetworkListSize(size)
+	local x = bit.band(size, g_grid_max)
+	local y = bit.band(bit.rshift(size, g_grid_y_offset), g_grid_max)
+
+	self:SetGridSize(x, y)
+end
+
 function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
 	self.ScrollBar:ActivateNetworkedMode()
@@ -517,22 +524,14 @@ function CLASS:ActivateNetworkedMode()
 	end
 
 	self:SetNetworkValueCallback("ListSize", function(this, nwkey, oldvar, newvar)
-		local x = bit.band(newvar, g_grid_max)
-		local y = bit.band(bit.rshift(newvar, g_grid_y_offset), g_grid_max)
-
-		self:SetGridSize(x, y)
+		self:HandleNetworkListSize(newvar)
 	end)
 
 	self:SetNetworkValueCallback("Hash", function(this, nwkey, oldvar, newvar)
 		self.Hash.value = newvar or ""
 	end)
 
-	local size = self:GetNetworkValue("ListSize", 0)
-
-	local x = bit.band(size, g_grid_max)
-	local y = bit.band(bit.rshift(size, g_grid_y_offset), g_grid_max)
-
-	self:SetGridSize(x, y)
+	self:HandleNetworkListSize(self:GetNetworkValue("ListSize", 0))
 
 	local hash = self:GetNetworkValue("Hash", "")
 	self.Hash.value = hash

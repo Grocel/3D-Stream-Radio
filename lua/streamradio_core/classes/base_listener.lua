@@ -621,7 +621,7 @@ function CLASS:ThinkInternal()
 	local callqueueonce = self._callqueueonce
 
 	if callqueuetemp then
-		for k, data in pairs(callqueuetemp) do
+		for i, data in ipairs(callqueuetemp) do
 			local func = data.func
 			local args = data.args
 
@@ -637,7 +637,7 @@ function CLASS:ThinkInternal()
 	emptyTableSafe(callqueuetemp)
 
 	if callqueue then
-		for k, data in ipairs(callqueue) do
+		for i, data in ipairs(callqueue) do
 			local func = data.func
 
 			func = self:GetFunction(func)
@@ -645,7 +645,7 @@ function CLASS:ThinkInternal()
 				continue
 			end
 
-			callqueuetemp[k] = {
+			callqueuetemp[#callqueuetemp + 1] = {
 				func = func,
 				args = data.args,
 			}
@@ -835,19 +835,23 @@ function CLASS:ProfilerTime(name)
 end
 
 function CLASS:QueueCall(func, ...)
-	if not func then return end
-
-	if self._callqueueonce[func] then
+	if not func then
 		return
 	end
 
-	local data = {
-		func = func,
-		args = {...}
-	}
+	local callqueueonce = self._callqueueonce
 
-	self._callqueueonce[func] = true
-	table.insert(self._callqueue, data)
+	if not callqueueonce[func] then
+		local data = {
+			func = func,
+			args = {...}
+		}
+
+		local callqueue = self._callqueue
+		callqueue[#callqueue + 1] = data
+
+		callqueueonce[func] = true
+	end
 
 	self:StartListen()
 end
@@ -1157,31 +1161,10 @@ function CLASS:ApplyNetworkedMode()
 	self:QueueCall("ActivateNetworkedMode")
 end
 
-function CLASS:ApplyNetworkVars()
-	if not CLIENT then return end
-	if not self.Network.Active then return end
-	if self._nw_proxycall then return end
-	if self._nw_applycall then return end
-
-	self._nw_applycall = true
-	self:ApplyNetworkVarsInternal()
-	self._nw_applycall = nil
-end
-
-function CLASS:ApplyNetworkVarsInternal()
-	-- override me
-end
-
 function CLASS:ActivateNetworkedMode()
 	self.Network.Active = true
 
 	self:AddToNwRegister(self:GetReferenceClassobjsNWRegister())
-
-	if CLIENT then
-		self._nw_applycall = true
-		self:ApplyNetworkVarsInternal()
-		self._nw_applycall = nil
-	end
 end
 
 function CLASS:DeactivateNetworkedMode()

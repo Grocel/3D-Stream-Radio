@@ -191,11 +191,8 @@ end
 function CLASS:ActivateNetworkedMode()
 	BASE.ActivateNetworkedMode(self)
 
-	if SERVER then
-		self:SetNetworkValue("PathType", self.Path.Type)
-		self:SetNetworkValue("Error", self.State.Error)
-		return
-	end
+	self.Path.Type = self:GetNetworkValue("PathType", StreamRadioLib.TYPE_FOLDER)
+	self.State.Error = self:GetNetworkValue("Error", false)
 
 	self:SetNetworkValueCallback("PathType", function(this, nwkey, oldvar, newvar)
 		self.Path.Type = newvar
@@ -204,9 +201,6 @@ function CLASS:ActivateNetworkedMode()
 	self:SetNetworkValueCallback("Error", function(this, nwkey, oldvar, newvar)
 		self.State.Error = newvar
 	end)
-
-	self.Path.Type = self:GetNetworkValue("PathType", StreamRadioLib.TYPE_FOLDER)
-	self.State.Error = self:GetNetworkValue("Error", false)
 end
 
 function CLASS:PreDupe()
@@ -217,29 +211,6 @@ function CLASS:PreDupe()
 	data.PathType = ty
 
 	return data
-end
-
-function CLASS:ApplyLegacyDataFromDupe(dupedata)
-	if not dupedata then return end
-
-	local data = dupedata.Playlist
-	local pos = dupedata.EntryOpen or 1
-
-	if not data then return end
-	if #data <= 1 then return end
-
-	local ent = self:GetEntity()
-	if not IsValid(ent) then return end
-	if not ent.DupeDataApply then return end
-
-	-- Legacy support:
-	--  Old dupes still have the playlist data in this UI element.
-	--  We moved the playlist to the entity, so move the legacy playlist data as well.
-
-	ent:DupeDataApply("PlaylistData", {
-		data = data,
-		pos = pos,
-	})
 end
 
 function CLASS:PostDupe(dupedata)
@@ -256,14 +227,11 @@ function CLASS:PostDupe(dupedata)
 
 		if not success or #data <= 0 then
 			self:SetFile("", type)
-			self:ApplyLegacyDataFromDupe(dupedata)
-
 			self:CallHook("OnInvalidDupeFilepath")
 			return
 		end
 
 		self:SetFile(path, type)
-		self:ApplyLegacyDataFromDupe(dupedata)
 	end)
 end
 

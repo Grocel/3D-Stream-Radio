@@ -997,7 +997,6 @@ function ENT:GetGuiPlaylistsViewPath()
 	return self:GetDataContainerParameter(7, true)
 end
 
-
 function ENT:AddItemToPlaylist(newItem)
 	if CLIENT then return end
 

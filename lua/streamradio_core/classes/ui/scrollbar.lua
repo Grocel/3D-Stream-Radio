@@ -20,15 +20,10 @@ local g_scroll_ishorizontal_offset = g_scroll_bits * 2
 function CLASS:Create()
 	BASE.Create(self)
 
-	local posBits = 0
-	local maxBits = 0
-	local ishorizontalBits = 0
-
 	self.Scroll = self:CreateListener({
 		Pos = 0,
 		Max = 0,
 		IsHorizontal = true,
-		NWInt = 0,
 	}, function(this, k, v)
 		self:InvalidateLayout()
 
@@ -40,12 +35,8 @@ function CLASS:Create()
 				return
 			end
 
-			posBits = math.floor(v)
-			posBits = bit.band(posBits, g_scroll_max)
-
-			self.Scroll.NWInt = bit.bor(posBits, maxBits, ishorizontalBits)
-
-			self:CallHook("OnScroll", v)
+			self:CallHook("OnScroll", self:GetScroll())
+			self:NetworkScrollNWInt()
 		end
 
 		if k == "Max" then
@@ -56,25 +47,12 @@ function CLASS:Create()
 				return
 			end
 
-			maxBits = math.floor(v)
-			maxBits = bit.band(maxBits, g_scroll_max)
-			maxBits = bit.lshift(maxBits, g_scroll_max_offset)
-
-			self.Scroll.NWInt = bit.bor(posBits, maxBits, ishorizontalBits)
-
 			self:CallHook("OnScroll", self:GetScroll())
+			self:NetworkScrollNWInt()
 		end
 
-		if k == "IsHorizontal" then
-			ishorizontalBits = v and 1 or 0
-			ishorizontalBits = bit.band(ishorizontalBits, 0x1)
-			ishorizontalBits = bit.lshift(ishorizontalBits, g_scroll_ishorizontal_offset)
-
-			self.Scroll.NWInt = bit.bor(posBits, maxBits, ishorizontalBits)
-		end
-
-		if k == "NWInt" then
-			self:SetNetworkValue("Scroll", v)
+		if SERVER and k == "IsHorizontal" then
+			self:NetworkScrollNWInt()
 		end
 	end)
 
@@ -387,7 +365,12 @@ function CLASS:SetScroll(scroll)
 end
 
 function CLASS:GetScroll()
-	return self.Scroll.Pos or 0
+	local scroll = self.Scroll.Pos or 0
+
+	scroll = math.max(scroll, 0)
+	scroll = math.min(scroll, self.Scroll.Max, g_scroll_max)
+
+	return scroll
 end
 
 function CLASS:SetMaxScroll(max)
@@ -399,7 +382,12 @@ function CLASS:SetMaxScroll(max)
 end
 
 function CLASS:GetMaxScroll()
-	return self.Scroll.Max or 0
+	local max = self.Scroll.Max or 0
+
+	max = math.max(max, 0)
+	max = math.min(max, g_scroll_max)
+
+	return max
 end
 
 function CLASS:IsScrollAble()
@@ -419,40 +407,49 @@ function CLASS:AutoSetHorizontal()
 	self:SetHorizontal(w >= h)
 end
 
-function CLASS:ActivateNetworkedMode()
-	BASE.ActivateNetworkedMode(self)
-
-	if SERVER then
-		self:SetNetworkValue("Scroll", self.Scroll.NWInt)
+function CLASS:NetworkScrollNWInt()
+	if not SERVER or self._noNetworkScrollNWInt then
 		return
 	end
 
+	local posBits = math.Clamp(self.Scroll.Pos, 0, g_scroll_max)
+	posBits = math.floor(posBits)
+	posBits = bit.band(posBits, g_scroll_max)
+
+	local maxBits = math.Clamp(self.Scroll.Max, 0, g_scroll_max)
+	maxBits = math.floor(maxBits)
+	maxBits = bit.band(maxBits, g_scroll_max)
+	maxBits = bit.lshift(maxBits, g_scroll_max_offset)
+
+	local ishorizontalBits = self.Scroll.IsHorizontal and 1 or 0
+	ishorizontalBits = bit.band(ishorizontalBits, 0x1)
+	ishorizontalBits = bit.lshift(ishorizontalBits, g_scroll_ishorizontal_offset)
+
+	local nwInt = bit.bor(posBits, maxBits, ishorizontalBits)
+
+	self:SetNetworkValue("Scroll", nwInt)
+end
+
+function CLASS:HandleScrollNWInt(nwInt)
+	self._noNetworkScrollNWInt = true
+
+	self.Scroll.IsHorizontal = bit.band(bit.rshift(nwInt, g_scroll_ishorizontal_offset), 0x1) > 0
+	self.Scroll.Max = bit.band(bit.rshift(nwInt, g_scroll_max_offset), g_scroll_max)
+	self.Scroll.Pos = bit.band(nwInt, g_scroll_max)
+
+	self._noNetworkScrollNWInt = nil
+
+	self:NetworkScrollNWInt()
+end
+
+function CLASS:ActivateNetworkedMode()
+	BASE.ActivateNetworkedMode(self)
+
+	self:HandleScrollNWInt(self:GetNetworkValue("Scroll", 0))
+
 	self:SetNetworkValueCallback("Scroll", function(this, nwkey, oldvar, newvar)
-		self.Scroll.NWInt = newvar
-
-		self:SetScroll(bit.band(newvar, g_scroll_max))
-		self:SetMaxScroll(bit.band(bit.rshift(newvar, g_scroll_max_offset), g_scroll_max))
-		self:SetHorizontal(bit.band(bit.rshift(newvar, g_scroll_ishorizontal_offset), 0x1) > 0)
+		self:HandleScrollNWInt(newvar)
 	end)
-
-	local nwInt = self:GetNetworkValue("Scroll", 0)
-	self.Scroll.NWInt = nwInt
-
-	self:SetScroll(bit.band(nwInt, g_scroll_max))
-	self:SetMaxScroll(bit.band(bit.rshift(nwInt, g_scroll_max_offset), g_scroll_max))
-	self:SetHorizontal(bit.band(bit.rshift(nwInt, g_scroll_ishorizontal_offset), 0x1) > 0)
-end
-
-function CLASS:PreDupe()
-	local data = {}
-
-	data.Scroll = self:GetScroll()
-
-	return data
-end
-
-function CLASS:PostDupe(data)
-	self:SetScroll(data.Scroll)
 end
 
 function CLASS:SetColor(...)
