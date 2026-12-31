@@ -99,13 +99,11 @@ function CLASS:Create()
 	end
 
 	local ResizeRT = function()
-		local x = self:GetPos()
+		local x, y = self:GetPos()
 		local w, h = self:GetSize()
 
-		self._RT:SetPos(x, x)
+		self._RT:SetPos(x, y)
 		self._RT:SetSize(w, h)
-
-		self:InvalidateLayout()
 	end
 
 	local CalcSize = function()
@@ -135,10 +133,6 @@ function CLASS:Create()
 	end
 
 	self._RT.OnRendertargetRemove = function()
-		self:InvalidateLayout()
-	end
-
-	self._RT.OnRendertargetCreate = function()
 		self:InvalidateLayout()
 	end
 

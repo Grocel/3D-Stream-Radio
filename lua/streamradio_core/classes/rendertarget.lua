@@ -15,13 +15,23 @@ local g_classname = CLASS:GetClassname()
 
 local catchAndErrorNoHaltWithStack = StreamRadioLib.Util.CatchAndErrorNoHaltWithStack
 
-local g_RenderTargetsCache = {}
+local g_renderTargetsCache = {}
+local g_maxCacheCountPerResolution = 255
+local g_maxSize = 8192
 
 local function next2power(value)
 	value = value or 0
-	if value <= 0 then return 0 end
 
-	return math.ceil(2 ^ math.ceil(math.log(value) / math.log(2)))
+	if value <= 0 then
+		return 0, 0
+	end
+
+	value = math.Clamp(value, 0, g_maxSize)
+	local log = math.ceil(math.log(value) / math.log(2))
+
+	value = math.ceil(2 ^ log)
+
+	return value, log
 end
 
 local function GetRenderTargetMaterial(tex)
@@ -45,19 +55,18 @@ local function GetRenderTargetMaterial(tex)
 		["$translucent"] = 1,
 	}
 
-	local mat = CreateMaterial( name, "UnlitGeneric", materialParameters )
+	local mat = CreateMaterial(name, "UnlitGeneric", materialParameters)
 
 	if not mat then
 		return nil
 	end
 
-	mat:Recompute()
 	return mat
 end
 
-local function GetCacheForSize(w, h)
-	w = w or 0
-	h = h or 0
+local function GetIdForSize(w, h)
+	local w, wlog = next2power(w or 0)
+	local h, hlog = next2power(h or 0)
 
 	if w <= 0 then
 		return nil
@@ -67,10 +76,20 @@ local function GetCacheForSize(w, h)
 		return nil
 	end
 
-	g_RenderTargetsCache[w] = g_RenderTargetsCache[w] or {}
-	g_RenderTargetsCache[w][h] = g_RenderTargetsCache[w][h] or {}
+	local sizeId = bit.bor(bit.lshift(wlog, 4), hlog)
+	return sizeId
+end
 
-	return g_RenderTargetsCache[w][h]
+local function GetCacheForSize(w, h)
+	local sizeId = GetIdForSize(w, h)
+	if not sizeId then
+		return nil
+	end
+
+	local cacheItem = g_renderTargetsCache[sizeId] or {}
+	g_renderTargetsCache[sizeId] = cacheItem
+
+	return cacheItem
 end
 
 local function GetCacheCountForSize(w, h)
@@ -83,37 +102,75 @@ local function GetCacheCountForSize(w, h)
 	return #cache
 end
 
-local function FreeCache(w, h, index)
-	local cache = GetCacheForSize(w, h)
-	if not cache then return end
-	if not cache[index] then return end
+local function ClearRT(rt)
+	if not rt then
+		return
+	end
 
-	cache[index].free = true
+	render.PushRenderTarget(rt.tex, 0, 0, rt.w, rt.h)
+		render.Clear(0, 0, 0, 0, true)
+	render.PopRenderTarget()
 end
 
-local function UnfreeCache(w, h, index)
-	local cache = GetCacheForSize(w, h)
-	if not cache then return end
-	if not cache[index] then return end
+local function FreeCache(rt)
+	if not rt then
+		return
+	end
 
-	cache[index].free = false
+	local w = rt.w or 0
+	local h = rt.h or 0
+	local index = rt.index or 0
+
+	local cache = GetCacheForSize(w, h)
+	if not cache then
+		return
+	end
+
+	local item = cache[index]
+	if not item then
+		return
+	end
+
+	ClearRT(item)
+	item.free = true
 end
+
+local function RecycleCache(rt)
+	if not rt then
+		return
+	end
+
+	local w = rt.w or 0
+	local h = rt.h or 0
+	local index = rt.index or 0
+
+	local cache = GetCacheForSize(w, h)
+	if not cache then
+		return
+	end
+
+	local item = cache[index]
+	if not item then
+		return
+	end
+
+	ClearRT(item)
+	item.free = false
+end
+
 
 local function GetRendertargetName(w, h, index)
-	w = w or 0
-	h = h or 0
+	w = next2power(w or 0)
+	h = next2power(h or 0)
 
-	if w <= 0 then
+	local sizeId = GetIdForSize(w, h)
+	if not sizeId then
 		return nil
 	end
 
-	if h <= 0 then
-		return nil
-	end
+	index = index or (GetCacheCountForSize(w, h) + 1)
 
-	index = index or GetCacheCountForSize(w, h)
-
-	local name = string.format("3dstreamradio-rt_cls-%s_%ix%i_id-%i", g_classname, w, h, index)
+	local name = string.format("3dstreamradio-rt_cls-%s_0x%02x_%ix%i_id-%i", g_classname, sizeId, w, h, index)
 	name = string.lower(name or "")
 	name = string.Trim(name)
 	name = string.gsub(name, "[%s\\.]", "_" )
@@ -124,56 +181,23 @@ end
 function CLASS:Create()
 	BASE.Create(self)
 
-	local CreateRendertarget = function(this, key, value)
-		if key == "Framerate" then return end
-
-		if key == "Disabled" and value then
-			self:Free()
-			self._RT = nil
-
-			self:CallHook("OnRendertargetRemove")
-			return
-		end
-
-		self._RT = self:CreateRendertarget()
-
-		if self._RT then
-			self:CallHook("OnRendertargetCreate")
-		else
-			self:CallHook("OnRendertargetRemove")
-		end
-	end
-
-	self.Size = self:CreateListener({
-		w = 0,
-		h = 0,
-	}, CreateRendertarget)
-
-	self.Pos = self:CreateListener({
-		x = 0,
-		y = 0,
-	}, function()
-		self:CallHook("OnPosChange")
-	end)
+	self.Size = Vector()
+	self.Pos = Vector()
 
 	self.Settings = self:CreateListener({
 		Framerate = 0,
 		Disabled = false,
-	}, CreateRendertarget)
-end
+	}, function(this, key, value)
+		if key == "Disabled" then
+			if value then
+				self:Free()
+			else
+				self:CreateRendertarget()
+			end
 
-function CLASS:Initialize()
-	BASE.Initialize(self)
-
-	self._RT = self:CreateRendertarget()
-
-	if self._RT then
-		self:CallHook("OnRendertargetCreate")
-	else
-		self:CallHook("OnRendertargetRemove")
-	end
-
-	self:Update()
+			return
+		end
+	end)
 end
 
 function CLASS:GetCache()
@@ -185,27 +209,22 @@ function CLASS:GetCache()
 	end
 
 	for i, v in ipairs(cache) do
-		if not v.free then continue end
-		if not v.tex then continue end
-		if not v.mat then continue end
+		if not v.free then
+			continue
+		end
 
-		local out = {
-			mat = v.mat,
-			tex = v.tex,
-			index = i
-		}
-
-		return out
+		return v
 	end
 
 	return nil
 end
 
-function CLASS:SetCache(mat, tex)
+function CLASS:SetCache(name, mat, tex)
+	if not name then return nil end
 	if not mat then return nil end
 	if not tex then return nil end
 
-	local w, h = self:GetSize()
+	local w, h = tex:Width(), tex:Height()
 	local cache = GetCacheForSize(w, h)
 
 	if not cache then
@@ -213,20 +232,19 @@ function CLASS:SetCache(mat, tex)
 	end
 
 	local rt = {}
+	local index = #cache + 1
 
+	rt.free = false
+	rt.name = name
 	rt.mat = mat
 	rt.tex = tex
-	rt.free = true
+	rt.index = index
 
-	table.insert(cache, rt)
+	rt.w = w
+	rt.h = h
 
-	local out = {
-		mat = mat,
-		tex = tex,
-		index = #cache
-	}
-
-	return out
+	cache[index] = rt
+	return rt
 end
 
 function CLASS:GetCacheCount()
@@ -235,64 +253,47 @@ function CLASS:GetCacheCount()
 end
 
 function CLASS:Free()
-	local w, h = self:GetSize()
-	self:Clear()
-
 	local rt = self._RT
-	if not rt then return end
 
-	FreeCache(w, h, rt.index)
-end
-
-function CLASS:GetMaxCacheCount()
-	return self:GetGlobalVar("rendertarget_MaxCacheCount", 0)
-end
-
-function CLASS:SetMaxCacheCount(value)
-	value = value or 0
-
-	if value <= 0 then
-		value = 0
+	if rt then
+		FreeCache(rt)
+		self:CallHook("OnRendertargetRemove")
 	end
 
-	return self:SetGlobalVar("rendertarget_MaxCacheCount", value)
+	self._RT = nil
+	self._renderNextTime = nil
 end
-
 
 function CLASS:CreateRendertarget()
-	if not self.Valid then
-		return nil
-	end
+	self:Free()
 
-	if not self.Created then
-		return nil
-	end
+	self._RT = self:CreateRendertargetInternal()
 
+	if self._RT then
+		self:Update()
+		self:CallHook("OnRendertargetCreate")
+	end
+end
+
+function CLASS:CreateRendertargetInternal()
 	if self:IsDisabled() then
 		return nil
 	end
 
+	local cachert = self:GetCache()
+	if cachert then
+		RecycleCache(cachert)
+		return cachert
+	end
+
+	if self:GetCacheCount() >= g_maxCacheCountPerResolution then
+		return nil
+	end
+
 	local w, h = self:GetSize()
 
-	if w <= 0 then
-		return nil
-	end
-
-	if h <= 0 then
-		return nil
-	end
-
-	local rt = self:GetCache()
-	if rt then
-		UnfreeCache(w, h, rt.index)
-		return rt
-	end
-
 	local name = GetRendertargetName(w, h)
-	if not name then return nil end
-
-	local maxcount = self:GetMaxCacheCount()
-	if maxcount > 0 and self:GetCacheCount() > maxcount then
+	if not name then
 		return nil
 	end
 
@@ -318,22 +319,20 @@ function CLASS:CreateRendertarget()
 
 	local mat = GetRenderTargetMaterial(tex)
 
-	rt = self:SetCache(mat, tex)
+	local rt = self:SetCache(name, mat, tex)
 	if not rt then
 		return nil
 	end
 
-	render.PushRenderTarget( tex )
-		render.Clear( 0, 0, 0, 0, true )
-	render.PopRenderTarget( )
-
-	UnfreeCache(w, h, rt.index)
+	ClearRT(rt)
 	return rt
 end
 
 function CLASS:Update()
-	if not self._RT then return false end
 	if self:IsDisabled() then return false end
+
+	local rt = self._RT
+	if not rt then return false end
 
 	local now = SysTime()
 	local framerate = self.Settings.Framerate or 0
@@ -344,10 +343,8 @@ function CLASS:Update()
 		return false
 	end
 
-	local w, h = self:GetSize()
-
 	self:ProfilerStart("Render")
-	render.PushRenderTarget(self._RT.tex, 0, 0, w, h)
+	render.PushRenderTarget(rt.tex, 0, 0, rt.w, rt.h)
 		render.Clear(0, 0, 0, 0, true)
 		cam.Start2D()
 			catchAndErrorNoHaltWithStack(self.CallHook, self, "OnRender")
@@ -361,29 +358,22 @@ end
 
 function CLASS:Remove()
 	self:Free()
-	self._RT = nil
-	self:CallHook("OnRendertargetRemove")
-
 	BASE.Remove(self)
 end
 
 function CLASS:Clear()
-	if not self._RT then return end
 	if self:IsDisabled() then return end
+	ClearRT(self._RT)
 
-	local rt = self._RT
-	local tex = rt.tex
-
-	render.PushRenderTarget( tex )
-		render.Clear( 0, 0, 0, 0, true )
-	render.PopRenderTarget( )
+	self._renderNextTime = nil
 end
 
 function CLASS:Render()
-	if not self._RT then return end
 	if self:IsDisabled() then return end
 
 	local rt = self._RT
+	if not rt then return end
+
 	local mat = rt.mat
 
 	local x, y = self:GetPos()
@@ -394,30 +384,47 @@ function CLASS:Render()
 end
 
 function CLASS:SetSize(w, h)
-	self.Size.w = next2power(w)
-	self.Size.h = next2power(h)
+	local oldSize = self.Size
+	local newSize = Vector(
+		next2power(w),
+		next2power(h),
+		0
+	)
+
+	if oldSize == newSize then
+		return
+	end
+
+	self:Free()
+	self.Size = newSize
+	self:CreateRendertarget()
 end
 
 function CLASS:GetSize()
-	if not self.Size then return 0, 0 end
-	return self.Size.w or 0, self.Size.h or 0
+	local size = self.Size
+
+	return size.x or 0, size.y or 0
 end
 
 function CLASS:GetWidth()
-	return self.Size.w or 0
+	return self.Size.x
 end
 
 function CLASS:GetHeight()
-	return self.Size.h or 0
+	return self.Size.y
 end
 
 function CLASS:SetPos(x, y)
-	self.Pos.x = x or 0
-	self.Pos.y = y or 0
+	local pos = self.Pos
+
+	pos.x = x or 0
+	pos.y = y or 0
 end
 
 function CLASS:GetPos()
-	return self.Pos.x or 0, self.Pos.y or 0
+	local pos = self.Pos
+
+	return pos.x or 0, pos.y or 0
 end
 
 function CLASS:SetPosX(x)
@@ -425,7 +432,7 @@ function CLASS:SetPosX(x)
 end
 
 function CLASS:GetPosX()
-	return self.Pos.x or 0
+	return self.Pos.x
 end
 
 function CLASS:SetPosY(y)
@@ -433,7 +440,7 @@ function CLASS:SetPosY(y)
 end
 
 function CLASS:GetPosY()
-	return self.Pos.y or 0
+	return self.Pos.y
 end
 
 function CLASS:GetRendertargetName()
@@ -443,65 +450,53 @@ function CLASS:GetRendertargetName()
 		return nil
 	end
 
-	local w, h = self:GetSize()
-
-	return GetRendertargetName(w, h, rt.index)
+	return rt.name
 end
 
 function CLASS:HasRendertarget()
-	if not self.Valid then return false end
 	if self:IsDisabled() then return false end
 	if self._RT then return true end
 	return false
 end
 
 function CLASS:GetRendertarget()
-	if not self.Valid then return nil end
 	if self:IsDisabled() then return nil end
 	return self._RT
 end
 
 function CLASS:GetTexture()
-	if not self.Valid then return nil end
 	if self:IsDisabled() then return nil end
 	if not self._RT then return nil end
 	return self._RT.tex
 end
 
 function CLASS:GetMaterial()
-	if not self.Valid then return nil end
 	if self:IsDisabled() then return nil end
 	if not self._RT then return nil end
 	return self._RT.mat
 end
 
 function CLASS:IsDisabled()
-	if not self.Settings then return true end
 	return self.Settings.Disabled or false
 end
 
 function CLASS:IsEnabled()
-	if not self.Settings then return false end
 	return not self.Settings.Disabled
 end
 
 function CLASS:SetEnabled(bool)
-	if not self.Settings then return end
 	self.Settings.Disabled = not bool
 end
 
 function CLASS:SetDisabled(bool)
-	if not self.Settings then return end
 	self.Settings.Disabled = bool or false
 end
 
 function CLASS:GetFramerate()
-	if not self.Settings then return 0 end
 	return self.Settings.Framerate or 0
 end
 
 function CLASS:SetFramerate(rate)
-	if not self.Settings then return end
 	self.Settings.Framerate = rate or 0
 end
 
